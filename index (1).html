@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Убивалки времени</title>
+<style>
+  :root { --bg:#151833; --panel:#232955; --line:#3b438a; --text:#eef0ff; --muted:#9aa2d6; --accent:#ffcf5c; --green:#5ce39a; }
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  html, body { width:100%; height:100%; overflow:hidden; color:var(--text); font-family:system-ui, sans-serif; touch-action:none; overscroll-behavior:none; }
+  body { background:var(--bg) radial-gradient(120% 70% at 50% 0%, #2a3170 0%, #151833 65%, #0f1126 100%); }
+  button { font:inherit; color:inherit; border:0; background:none; touch-action:manipulation; }
+  svg { display:block; flex:none; }
+  .screen { position:fixed; inset:0; display:flex; flex-direction:column; animation:enter .28s ease both; }
+  .hidden { display:none !important; }
+  @keyframes enter { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+  @keyframes pop { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:scale(1); } }
+
+  /* меню */
+  #menu { padding:52px 18px 18px; gap:16px; overflow:hidden; }
+  #menu > :not(#floats) { position:relative; }
+  #floats { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+  #floats i { position:absolute; top:0; border-radius:26%; opacity:.17; animation:float linear infinite; }
+  @keyframes float { from { transform:translateY(108vh) rotate(0); } to { transform:translateY(-12vh) rotate(360deg); } }
+  #menu h1 { margin-bottom:14px; font-size:33px; line-height:1.2; font-weight:900; color:transparent;
+    background:linear-gradient(90deg,#62bdff,#55e0a2,#ffcf5c,#ff8ad8,#62bdff); background-size:300% 100%;
+    -webkit-background-clip:text; background-clip:text; animation:shine 7s linear infinite; }
+  @keyframes shine { to { background-position:300% 0; } }
+  .card { display:flex; align-items:center; gap:14px; width:100%; padding:18px 16px; border-radius:22px; text-align:left;
+    background:linear-gradient(135deg,#2c3470,#222754); box-shadow:0 10px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.1);
+    animation:pop .45s cubic-bezier(.2,1.4,.4,1) .08s both; }
+  .card:active { filter:brightness(1.15); }
+  .card .icon { animation:bob 2.6s ease-in-out infinite; }
+  @keyframes bob { 50% { transform:translateY(-5px) rotate(-4deg); } }
+  .card .info { flex:1; min-width:0; }
+  .card b { display:block; font-size:21px; }
+  .card small { display:block; margin-top:4px; color:var(--muted); font-size:13px; }
+  .go { padding:11px 13px; border-radius:13px; background:linear-gradient(#ffdc7a,#f7b52e); color:#2b1d00; font-weight:800;
+    animation:breathe 1.8s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform:scale(1.07); } }
+  .soon { padding:24px; border:2px dashed var(--line); border-radius:22px; color:var(--muted); text-align:center;
+    animation:pop .45s cubic-bezier(.2,1.4,.4,1) .18s both; }
+
+  /* игра */
+  header { display:flex; justify-content:space-between; align-items:center; padding:10px 14px 4px; }
+  .back { display:flex; align-items:center; gap:4px; padding:9px 16px 9px 8px; border-radius:14px; background:var(--panel); font-weight:700; }
+  .back:active { filter:brightness(1.3); }
+  .label { display:block; color:var(--muted); font-size:12px; }
+  .total { display:flex; flex-direction:column; align-items:flex-end; }
+  .total .value { display:flex; align-items:center; gap:6px; color:var(--accent); }
+  .total b { display:inline-block; font-size:25px; font-weight:900; transform-origin:right center; }
+  .stats { display:grid; grid-template-columns:1fr auto 1fr; align-items:end; padding:4px 16px 8px; }
+  .stats b { font-size:20px; }
+  .stats .mid { text-align:center; padding:0 6px; }
+  .stats .mid b { display:inline-block; color:#8fd8ff; }
+  .stats .right { text-align:right; }
+  .badge { display:inline-block; margin-left:6px; padding:1px 6px; border-radius:8px; font-size:13px; font-weight:800; vertical-align:2px; }
+  #pendingBadge { background:var(--green); color:#0b2918; animation:pop .3s cubic-bezier(.2,1.6,.4,1) both; }
+  #boostBadge { background:var(--accent); color:#2b1d00; animation:breathe .9s ease-in-out infinite; }
+  #wrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; }
+  #board { display:block; border-radius:12px; box-shadow:0 0 0 2px var(--line), 0 0 28px rgba(90,110,255,.25); }
+  footer { display:flex; justify-content:center; gap:44px; padding:12px 12px 14px; }
+  .ctl { display:flex; flex-direction:column; align-items:center; gap:7px; width:112px; color:var(--muted); font-size:13px; }
+  .circle { display:flex; align-items:center; justify-content:center; width:62px; height:62px; border-radius:50%; color:#fff;
+    background:linear-gradient(#5661bd,#353d85); box-shadow:0 4px 0 #222758, inset 0 1px 0 rgba(255,255,255,.25); transition:transform .08s; }
+  .ctl:active .circle { transform:translateY(3px) scale(.95); box-shadow:0 1px 0 #222758; }
+  .ctl.hint { color:var(--accent); }
+  .ctl.hint .circle { animation:hintPulse .9s ease-in-out infinite; }
+  @keyframes hintPulse { 50% { transform:scale(1.1); box-shadow:0 4px 0 #222758, 0 0 0 8px rgba(255,208,79,.3); } }
+  .ctl.on { color:var(--accent); }
+  .ctl.on .circle { background:linear-gradient(#ffd977,#f2a72b); box-shadow:0 4px 0 #a96d0c; color:#2b1d00; }
+  .ctl.on svg { animation:nudge .55s ease-in-out infinite; }
+  @keyframes nudge { 50% { transform:translateX(4px); } }
+  .ctl:disabled { opacity:.4; }
+
+  /* конец игры */
+  .overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(8,9,24,.74); animation:fade .35s both; }
+  @keyframes fade { from { opacity:0; } }
+  .dialog { width:100%; max-width:320px; padding:22px; border-radius:24px; text-align:center; background:var(--panel);
+    box-shadow:0 20px 50px rgba(0,0,0,.5); animation:pop .5s cubic-bezier(.2,1.5,.4,1) both; }
+  .dialog h2 { margin-bottom:12px; }
+  .record { margin-bottom:10px; color:var(--accent); font-weight:800; animation:breathe .9s ease-in-out infinite; }
+  .row { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
+  .row span { color:var(--muted); }
+  .primary, .secondary { width:100%; padding:14px; margin-top:14px; border-radius:14px; font-weight:800; }
+  .primary { background:linear-gradient(#ffdc7a,#f7b52e); color:#2b1d00; }
+  .secondary { margin-top:8px; background:#353d85; }
+</style>
+</head>
+<body>
+
+<div id="menu" class="screen">
+  <div id="floats"></div>
+  <h1>Убивалки времени</h1>
+  <button class="card" id="playBtn">
+    <svg class="icon" width="54" height="54" viewBox="0 0 54 54">
+      <rect x="2" y="2" width="23" height="23" rx="6" fill="#62bdff"/>
+      <rect x="29" y="2" width="23" height="23" rx="6" fill="#ffd04f"/>
+      <rect x="2" y="29" width="23" height="23" rx="6" fill="#55e0a2"/>
+      <circle cx="40" cy="41" r="8" fill="#ffe08a"/>
+    </svg>
+    <span class="info">
+      <b>Brick Blast</b>
+      <small id="menuNow"></small>
+      <small id="menuBest"></small>
+    </span>
+    <span class="go" id="playLabel">Играть</span>
+  </button>
+  <div class="soon">Новые игры скоро</div>
+</div>
+
+<div id="game" class="screen hidden">
+  <header>
+    <button class="back" id="backBtn">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+      Назад
+    </button>
+    <div class="total">
+      <span class="label">Всего урона</span>
+      <span class="value">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 3h10v2h3v3a4 4 0 0 1-3.5 4A5 5 0 0 1 13 14.9V18h3v3H8v-3h3v-3.1A5 5 0 0 1 7.5 12 4 4 0 0 1 4 8V5h3z"/></svg>
+        <b id="totalEl">0</b>
+      </span>
+    </div>
+  </header>
+  <div class="stats">
+    <div><span class="label">Раунд</span><b id="roundEl">1</b></div>
+    <div class="mid"><span class="label">Урон за раунд</span><b id="roundDmgEl">0</b></div>
+    <div class="right">
+      <span class="label">Шарики</span>
+      <b id="ballsEl">50</b><span class="badge hidden" id="pendingBadge"></span><span class="badge hidden" id="boostBadge">×3</span>
+    </div>
+  </div>
+  <div id="wrap"><canvas id="board"></canvas></div>
+  <footer>
+    <button class="ctl" id="speedBtn">
+      <span class="circle"><svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5l9 7-9 7zM12 5l9 7-9 7z"/></svg></span>
+      <span id="speedLabel">Ускорить</span>
+    </button>
+    <button class="ctl" id="recallBtn">
+      <span class="circle"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M6.5 10l5.5 5.5 5.5-5.5M5 21h14"/></svg></span>
+      <span>Вернуть шарики</span>
+    </button>
+  </footer>
+</div>
+
+<div id="over" class="overlay hidden">
+  <div class="dialog">
+    <h2>Игра окончена</h2>
+    <p class="record hidden" id="record">★ Новый рекорд! ★</p>
+    <div class="row"><span>Раунд</span><b id="oRound"></b></div>
+    <div class="row"><span>Всего урона</span><b id="oDamage"></b></div>
+    <div class="row"><span>Лучшая игра</span><b id="oBest"></b></div>
+    <button class="primary" id="againBtn">Играть снова</button>
+    <button class="secondary" id="menuBtn">В меню</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ================= Настройки (можно менять) ================= */
+const COLS = 8, ROWS = 10;
+const BALLS = 50;               // шариков в начале игры
+const START_BLOCKS = 20;        // кубиков в начале игры
+const R = 0.14;                 // радиус шарика (в клетках)
+const SPEED = 10;               // скорость, клеток в секунду
+const FAST = 3;                 // во сколько раз ускоряет кнопка
+const BALL_SPACING = .6;        // расстояние между шариками в очереди, клеток
+const LAUNCH_TIME = 30;         // очередь не растягивается дольше, сек (только для огромных очередей)
+const MAX_BALLS = 600;          // потолок шариков на поле
+const MIN_ANGLE = 8 * Math.PI / 180;
+
+// шанс появления бонуса в каждой новой строке
+const ITEM_CHANCE = {
+  plus: .25,       // +5 шариков до конца игры
+  laserH: .25,     // лазер по горизонтали
+  laserV: .25,     // лазер по вертикали
+  cross: .15,      // горизонталь + вертикаль
+  diag: .15,       // обе диагонали
+  scatter: .2,     // разброс
+  multi: .1        // множитель: 1 шарик -> 3
+};
+// шанс трёх новых строк и шариков ×3, когда осталось 0, 1, 2, 3 строки кубиков
+const WAVE_CHANCE = [1, .6, .3, .03];
+const WAVE_GAP = 5;             // между такими бонусами не меньше стольких раундов
+const BOMB_CHANCE = .03;        // кубик-бомба 3×3
+const MEGA_CHANCE = .02;        // кубик с лазерами во все стороны
+const SPECIAL_CHANCE = .015;    // 42 / 52 / 67
+const TRIPLE_CHANCE = .03;      // обычный кубик до x3
+const TRIANGLE_CHANCE = .06;    // треугольники (0 = выключить)
+const TRI_INSET = .03;          // треугольник чуть меньше клетки: нарисован и бьётся одинаково
+const STRAGGLER_TIME = 12;      // через столько секунд раунда у кнопки «Вернуть шарики» появляется подсказка
+const STRAGGLER_AUTO = 75;      // а если раунд совсем затянулся и летят ≤5 шариков — они возвращаются сами
+const MIN_HP = 10;              // самый слабый обычный кубик
+const HP_GROWTH = .008;         // с каждым раундом кубики крепче на 0,8%...
+const HP_GROWTH_MAX = .4;       // ...но не больше чем на 40% (с 51-го раунда)
+const ROW_SIZES = [[.1, 2], [.35, 3], [.7, 4], [.92, 5], [1, 6]];   // [накопленный шанс, кубиков в новой строке]
+
+const STEP = 1 / 180;           // шаг физики
+const FLOOR = ROWS - R;         // высота, на которой лежат шарики
+const ITEM_R = .36;             // радиус срабатывания бонуса
+const ITEM_COLOR = {
+  plus: '#5ce39a', laserH: '#5ad8ff', laserV: '#5ad8ff', cross: '#c48bff',
+  diag: '#ff8ad8', scatter: '#ffa94d', multi: '#ffe066'
+};
+const LASER_DIRS = { laserH: [[0, 1]], laserV: [[1, 0]], cross: [[0, 1], [1, 0]], diag: [[1, 1], [1, -1]] };
+const EIGHT = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]];
+const PRAISE = [[8, 'Отлично!'], [16, 'Супер!'], [26, 'Невероятно!'], [40, 'Безумие!']];
+
+/* ================= Сохранение ================= */
+// в APK пишем в настройки приложения, в браузере — в localStorage
+const store = {
+  get(key) {
+    try { return window.AndroidStore ? AndroidStore.load(key) : localStorage.getItem(key); }
+    catch (e) { return null; }
+  },
+  set(key, value) {
+    try { window.AndroidStore ? AndroidStore.save(key, value) : localStorage.setItem(key, value); }
+    catch (e) {}
+  }
+};
+
+// дополняет игру, сохранённую прошлой версией
+function upgrade(g) {
+  if (!g || !g.grid) return null;
+  g.balls = g.balls || BALLS;
+  g.pending = g.pending || 0;
+  g.boost = !!g.boost;
+  g.roundDamage = g.roundDamage || 0;
+  g.lastWave = typeof g.lastWave === 'number' ? g.lastWave : -99;
+  g.grid.forEach(row => row.forEach(o => {
+    if (o && !o.item && !o.kind) o.kind = o.special ? 'special' : 'n';
+  }));
+  return g;
+}
+
+function loadSave() {
+  try {
+    const data = JSON.parse(store.get('brickblast'));
+    if (data) return { best: data.best || 0, game: upgrade(data.game) };
+  } catch (e) {}
+  return { best: 0, game: null };
+}
+
+const save = loadSave();                 // best — рекорд за одну игру
+const persist = () => store.set('brickblast', JSON.stringify(save));
+
+/* ================= Состояние ================= */
+let view = 'menu';
+let game = null;                         // {grid, round, launchX, damage, roundDamage, balls, pending, boost, lastWave, prevBest}
+let phase = 'aim';                       // aim | shoot | shift | over
+let lost = false;
+let balls = [], toLaunch = 0, gap = BALL_SPACING / SPEED, arrived = 0, launchTimer = 0, shootAge = 0, autoRecalled = false, firstX = null, fireDir = null;
+let aim = null, aimId = null;
+let particles = [], rings = [], texts = [], ghosts = [], megas = [], banner = null;
+const beams = new Map();
+let shake = 0, shiftT = 0, shiftRows = 1, time = 0, fog = 0, gatherBump = 0, broken = 0;
+const bumpAt = {};
+let fast = store.get('fast') === '1';
+
+const $ = id => document.getElementById(id);
+const wrap = $('wrap'), canvas = $('board'), ctx = canvas.getContext('2d');
+const fmt = n => n.toLocaleString('ru-RU');
+const setText = (id, value) => {
+  const el = $(id);
+  if (el.textContent !== String(value)) el.textContent = value;
+};
+// число подпрыгивает, когда меняется (но не чаще, чем раз в .16 с)
+function setBump(id, value, scale) {
+  const el = $(id);
+  if (el.textContent === String(value)) return;
+  el.textContent = value;
+  if (time - (bumpAt[id] || 0) > .16) {
+    bumpAt[id] = time;
+    el.animate([{ transform: 'scale(' + scale + ')' }, { transform: 'scale(1)' }], { duration: 170, easing: 'ease-out' });
+  }
+}
+const roundBalls = () => game.balls * (game.boost ? 3 : 1);
+
+/* ================= Кубики и бонусы ================= */
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const randStep = (min, max, step) => {
+  const lo = Math.ceil(min / step), hi = Math.floor(max / step);
+  return (hi < lo ? lo : rnd(lo, hi)) * step;
+};
+const range = n => [...Array(n).keys()];
+const emptyRow = () => Array(COLS).fill(null);
+const isBlock = o => !!o && !o.item;
+
+function shuffled(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = rnd(0, i);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// n — сколько сейчас шариков, round — номер раунда: от них зависит прочность
+function makeBlock(n, round = 1) {
+  const k = 1 + Math.min(HP_GROWTH_MAX, (round - 1) * HP_GROWTH);
+  let roll = Math.random();
+  const block = { kind: 'n', hp: 0, tri: -1, seed: Math.random() };
+  if ((roll -= BOMB_CHANCE) < 0) { block.kind = 'bomb'; block.hp = n * 2; }
+  else if ((roll -= MEGA_CHANCE) < 0) { block.kind = 'mega'; block.hp = randStep(n * 2, n * 3, 10); }
+  else if ((roll -= SPECIAL_CHANCE) < 0) { block.kind = 'special'; block.hp = [42, 52, 67][rnd(0, 2)]; }
+  else {
+    block.hp = (roll -= TRIPLE_CHANCE) < 0
+      ? randStep(n * 2 * k + 10, n * 3 * k, 10)
+      : randStep(Math.max(MIN_HP, (n - 50) * k), n * 2 * k, 5);
+    if (Math.random() < TRIANGLE_CHANCE) block.tri = rnd(0, 3);
+  }
+  block.max = block.hp;
+  return block;
+}
+
+// каждый вид бонуса отдельно пробует появиться в свободной клетке
+function addItems(rows) {
+  for (const type of shuffled(Object.keys(ITEM_CHANCE))) {
+    if (Math.random() >= ITEM_CHANCE[type]) continue;
+    const free = [];
+    rows.forEach(row => row.forEach((o, c) => { if (!o) free.push([row, c]); }));
+    if (!free.length) return;
+    const [row, c] = free[rnd(0, free.length - 1)];
+    row[c] = { item: type, id: rnd(1, 1e9) };
+  }
+}
+
+function makeRow(n, round) {
+  const roll = Math.random();
+  const count = ROW_SIZES.find(([chance]) => roll < chance)[1];
+  const row = emptyRow();
+  shuffled(range(COLS)).slice(0, count).forEach(c => row[c] = makeBlock(n, round));
+  addItems([row]);
+  return row;
+}
+
+function newGame() {
+  const grid = range(ROWS).map(emptyRow);
+  // кубики в строках 1..5, самая верхняя строка всегда пустая
+  shuffled(range(5 * COLS)).slice(0, START_BLOCKS).forEach(i => {
+    grid[1 + Math.floor(i / COLS)][i % COLS] = makeBlock(BALLS, 1);
+  });
+  addItems(grid.slice(1, 6));
+  grid.forEach((row, r) => row.forEach((o, c) => { if (o) o.pop = -(r * .09 + c * .03); }));
+  return { grid, round: 1, launchX: COLS / 2, damage: 0, roundDamage: 0, balls: BALLS, pending: 0, boost: false, lastWave: -99, prevBest: save.best };
+}
+
+/* ================= Физика ================= */
+// углы кубика по часовой стрелке; у треугольника один угол убран
+function corners(x0, y0, x1, y1, tri) {
+  const p = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  if (tri >= 0) p.splice(tri, 1);
+  return p;
+}
+const POLY = [-1, 0, 1, 2, 3].map(tri =>
+  range(ROWS).map(r => range(COLS).map(c => tri < 0
+    ? corners(c, r, c + 1, r + 1, -1)
+    : corners(c + TRI_INSET, r + TRI_INSET, c + 1 - TRI_INSET, r + 1 - TRI_INSET, tri))));
+
+// касание шарика с выпуклым многоугольником: нормаль и глубина
+function contact(x, y, pts) {
+  let inside = true, best = Infinity, px = 0, py = 0, side = -Infinity, sx = 0, sy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    const nx = dy / len, ny = -dx / len;
+    const s = (x - ax) * nx + (y - ay) * ny;
+    if (s > 0) inside = false;
+    if (s > side) { side = s; sx = nx; sy = ny; }
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (len * len)));
+    const qx = ax + dx * t, qy = ay + dy * t;
+    const d = (x - qx) ** 2 + (y - qy) ** 2;
+    if (d < best) { best = d; px = qx; py = qy; }
+  }
+  if (inside) return { nx: sx, ny: sy, depth: R - side };
+  const dist = Math.sqrt(best);
+  if (dist >= R) return null;
+  return { nx: (x - px) / dist, ny: (y - py) / dist, depth: R - dist };
+}
+
+function nearestContact(x, y, grid) {
+  let hit = null;
+  const c0 = Math.max(0, Math.floor(x - R)), c1 = Math.min(COLS - 1, Math.floor(x + R));
+  const r0 = Math.max(0, Math.floor(y - R)), r1 = Math.min(ROWS - 1, Math.floor(y + R));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const block = grid[r][c];
+      if (!isBlock(block)) continue;
+      const k = contact(x, y, POLY[block.tri + 1][r][c]);
+      if (k && (!hit || k.depth > hit.depth)) { k.r = r; k.c = c; hit = k; }
+    }
+  }
+  return hit;
+}
+
+// чтобы шарик не летал вечно почти горизонтально
+function unflatten(b) {
+  if (Math.abs(b.vy) < .12) {
+    b.vy = b.vy < 0 ? -.12 : .12;
+    b.vx = Math.sign(b.vx) * Math.sqrt(1 - .12 * .12);
+  }
+}
+
+// двигает шарик на расстояние ds; возвращает кубик, по которому ударил
+function advance(b, ds, grid) {
+  let bounced = false;
+  b.x += b.vx * ds;
+  b.y += b.vy * ds;
+  if (b.x < R) { b.x = R; b.vx = Math.abs(b.vx); bounced = true; }
+  else if (b.x > COLS - R) { b.x = COLS - R; b.vx = -Math.abs(b.vx); bounced = true; }
+  if (b.y < R) { b.y = R; b.vy = Math.abs(b.vy); bounced = true; }
+
+  let hit = nearestContact(b.x, b.y, grid);
+  if (hit) {
+    b.x += hit.nx * hit.depth;
+    b.y += hit.ny * hit.depth;
+    const dot = b.vx * hit.nx + b.vy * hit.ny;
+    if (dot < 0) {
+      b.vx -= 2 * dot * hit.nx;
+      b.vy -= 2 * dot * hit.ny;
+      bounced = true;
+    } else hit = null;
+  }
+  if (bounced) unflatten(b);
+  b.bounced = bounced;
+  return hit;
+}
+
+// поворачивает направление шарика
+function turn(b, angle) {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  [b.vx, b.vy] = [b.vx * cos - b.vy * sin, b.vx * sin + b.vy * cos];
+  unflatten(b);
+}
+
+/* ================= Ход игры ================= */
+const makeBall = (x, y, vx, vy) => ({ x, y, vx, vy, state: 'fly', touch: null, split: [], clone: false, lead: -1 });
+
+function fire(dir) {
+  phase = 'shoot';
+  shiftT = 0;
+  fireDir = dir;
+  balls = [];
+  toLaunch = roundBalls();
+  gap = Math.min(BALL_SPACING / SPEED, LAUNCH_TIME / toLaunch);   // шарики вылетают с постоянным интервалом
+  game.roundDamage = 0;
+  arrived = 0;
+  launchTimer = 0;
+  shootAge = 0;
+  autoRecalled = false;
+  firstX = null;
+  broken = 0;
+}
+
+// плавный перелёт шарика на точку сбора
+function glide(b, toX, duration) {
+  b.state = 'glide';
+  b.sx = b.x; b.sy = b.y; b.tx = toX;
+  b.t = 0; b.dur = duration;
+}
+
+function arrive(b) {
+  b.state = 'done';
+  arrived++;
+  gatherBump = 1;
+}
+
+function land(b) {
+  b.y = FLOOR;
+  if (firstX === null) {
+    firstX = Math.min(COLS - R, Math.max(R, b.x));
+    rings.push(ring(firstX, FLOOR, '#ffcf5c', .15, .6, .35));
+    arrive(b);
+  } else glide(b, firstX, .18);
+}
+
+function recall() {
+  if (phase !== 'shoot') return;
+  if (firstX === null) firstX = COLS / 2;     // никто не упал — в центр, как на старте
+  arrived += toLaunch;
+  toLaunch = 0;
+  for (const b of balls) if (b.state !== 'done') glide(b, firstX, .3);
+}
+
+// шарик пролетел сквозь бонус
+function touchItem(b) {
+  const c = Math.floor(b.x), r = Math.floor(b.y);
+  let o = game.grid[r] && game.grid[r][c];
+  if (!o || !o.item || (b.x - c - .5) ** 2 + (b.y - r - .5) ** 2 > ITEM_R ** 2) o = null;
+  if (o !== b.touch) {
+    b.touch = o;
+    if (o) trigger(o, r, c, b);
+  }
+}
+
+function trigger(item, r, c, b) {
+  const x = c + .5, y = r + .5;
+  item.pulse = 1;
+  if (item.item === 'plus') {
+    game.grid[r][c] = null;
+    game.pending += 5;                       // применится со следующего раунда
+    floatText(x, y, '+5', ITEM_COLOR.plus, .65);
+    sparks(x, y, ITEM_COLOR.plus, 16);
+    rings.push(ring(x, y, ITEM_COLOR.plus, .2, 1, .45));
+    return;
+  }
+  item.used = true;                          // исчезнет в конце раунда
+  if (item.item === 'scatter') {
+    turn(b, (rnd(0, 2) - 1) * Math.PI / 4);  // влево / прямо / вправо
+    sparks(x, y, ITEM_COLOR.scatter, 4);
+  } else if (item.item === 'multi') {
+    if (b.split.includes(item.id) || balls.length + 2 > MAX_BALLS) return;
+    b.split.push(item.id);
+    for (const angle of [-Math.PI / 4, Math.PI / 4]) {
+      const twin = makeBall(b.x, b.y, b.vx, b.vy);
+      twin.touch = item;
+      twin.split = b.split.slice();
+      twin.clone = true;
+      turn(twin, angle);
+      balls.push(twin);
+    }
+    sparks(x, y, ITEM_COLOR.multi, 3);
+  } else {
+    fireLaser(item.item, r, c);
+  }
+}
+
+function fireLaser(type, r, c) {
+  for (const [dr, dc] of LASER_DIRS[type]) {
+    for (const side of [-1, 1]) {
+      for (let k = 1; ; k++) {
+        const rr = r + side * k * dr, cc = c + side * k * dc;
+        if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) break;
+        damage(rr, cc, 1, 0);
+      }
+    }
+  }
+  beams.set(r * COLS + c, { r, c, dirs: LASER_DIRS[type], color: ITEM_COLOR[type], age: 0 });
+}
+
+function damage(r, c, amount, delay) {
+  const block = game.grid[r] && game.grid[r][c];
+  if (!isBlock(block)) return;
+  const dealt = Math.min(amount, block.hp);
+  block.hp -= dealt;
+  block.flash = 1;
+  game.damage += dealt;
+  game.roundDamage += dealt;
+  if (block.hp <= 0) destroy(r, c, block, delay);
+}
+
+// delay — задержка взрыва на экране, чтобы цепочки выглядели волной
+function destroy(r, c, block, delay) {
+  game.grid[r][c] = null;
+  broken++;
+  if (delay > 0) ghosts.push({ r, c, block, t: delay });
+  else burst(c, r, block);
+
+  if (block.kind === 'bomb') {               // ломает 3×3
+    rings.push(ring(c + .5, r + .5, '#ff9a55', .3, 2.2, .5, -delay));
+    floatText(c + .5, r + .5, 'БУМ!', '#ffb02e', .75);
+    shake = Math.max(shake, 2.5);
+    for (let dr = -1; dr <= 1; dr++)
+      for (let dc = -1; dc <= 1; dc++)
+        if (dr || dc) damage(r + dr, c + dc, Infinity, delay + .1);
+  }
+  if (block.kind === 'mega') {               // лазеры во все 8 сторон
+    megas.push({ r, c, age: -delay });
+    floatText(c + .5, r + .5, 'МЕГА!', '#ffffff', .85);
+    shake = Math.max(shake, 3.5);
+    for (const [dr, dc] of EIGHT)
+      for (let k = 1; k < ROWS; k++) damage(r + dr * k, c + dc * k, Infinity, delay + .04 * k);
+  }
+  const praise = PRAISE.find(([n]) => n === broken);
+  if (praise) floatText(COLS / 2, 7.3, praise[1], '#ffcf5c', .9);
+}
+
+function endRound() {
+  if (firstX !== null) game.launchX = firstX;
+  balls = [];
+  // сработавшие бонусы исчезают
+  game.grid.forEach((row, r) => row.forEach((o, c) => {
+    if (o && o.item && o.used) {
+      row[c] = null;
+      rings.push(ring(c + .5, r + .5, ITEM_COLOR[o.item], .35, .75, .3));
+    }
+  }));
+  game.balls += game.pending;
+  game.pending = 0;
+
+  // мало строк осталось — шанс на три новые и шарики ×3
+  const left = game.grid.filter(row => row.some(isBlock)).length;
+  const lowest = game.grid.reduce((low, row, r) => row.some(isBlock) ? r : low, 0);
+  // не чаще раза в WAVE_GAP раундов и не в тот момент, когда игра и так проиграна
+  const wave = game.round - game.lastWave >= WAVE_GAP && lowest < ROWS - 2 && Math.random() < (WAVE_CHANCE[left] || 0);
+  if (wave) game.lastWave = game.round;
+  game.boost = wave;
+
+  // всё опускается на строку; при бонусе до трёх, но бонус не толкает кубики к краю
+  shiftRows = wave ? Math.max(1, Math.min(3, ROWS - 3 - lowest)) : 1;
+  for (let i = 0; i < shiftRows; i++) {
+    game.grid.pop();
+    game.grid.splice(1, 0, emptyRow());
+  }
+  for (let r = 1; r <= (wave ? 3 : 1); r++) {
+    makeRow(game.balls, game.round + 1).forEach((o, c) => {
+      if (o && !game.grid[r][c]) { o.pop = -.05 * c - .12 * (r - 1); game.grid[r][c] = o; }
+    });
+  }
+  game.grid[ROWS - 1].forEach((o, c) => { if (o && o.item) game.grid[ROWS - 1][c] = null; });
+
+  game.round++;
+  save.best = Math.max(save.best, game.damage);
+  lost = game.grid[ROWS - 1].some(isBlock);
+  save.game = lost ? null : game;
+  persist();
+  phase = 'shift';
+  shiftT = 1;
+  if (wave) {
+    banner = { title: left ? 'Бонус!' : 'Поле чисто!', sub: '3 новые строки · шарики ×3', age: 0 };
+    confetti(90);
+  }
+}
+
+function update(dt) {
+  if (phase === 'shoot') {
+    shootAge += dt;
+    launchTimer -= dt;
+    while (toLaunch > 0 && launchTimer <= 0) {
+      const fresh = makeBall(game.launchX, FLOOR, fireDir.x, fireDir.y);
+      fresh.lead = -launchTimer;                 // вылетел чуть раньше конца шага — и пролетит соответственно меньше
+      balls.push(fresh);
+      toLaunch--;
+      launchTimer += gap;
+    }
+    for (let i = 0, n = balls.length; i < n; i++) {
+      const b = balls[i];
+      if (b.state === 'fly') {
+        const hit = advance(b, SPEED * (b.lead >= 0 ? b.lead : dt), game.grid);
+        b.lead = -1;
+        if (hit) damage(hit.r, hit.c, 1, 0);
+        touchItem(b);
+        if (b.vy > 0 && b.y >= FLOOR) land(b);
+      } else if (b.state === 'glide') {
+        b.t = Math.min(1, b.t + dt / b.dur);
+        const k = 1 - (1 - b.t) ** 3;
+        b.x = b.sx + (b.tx - b.sx) * k;
+        b.y = b.sy + (FLOOR - b.sy) * k;
+        if (b.t === 1) arrive(b);
+      }
+    }
+    let alive = 0;
+    for (const b of balls) if (b.state !== 'done') balls[alive++] = b;
+    balls.length = alive;
+    if (!toLaunch && !alive) endRound();
+    else if (!toLaunch && alive <= 5 && shootAge > STRAGGLER_AUTO && !autoRecalled) {
+      // одинокие шарики застряли в «кармане» и грызут большой блок — не заставляем ждать вечно
+      autoRecalled = true;
+      floatText(COLS / 2, 4.5, 'Шарики вернулись', '#ffffff', .7);
+      recall();
+    }
+  } else if (phase === 'shift') {
+    shiftT = Math.max(0, shiftT - dt / (.25 + .1 * shiftRows));
+    if (shiftT === 0) {
+      if (lost) showOver(); else phase = 'aim';
+    }
+  }
+}
+
+/* ================= Эффекты ================= */
+const ring = (x, y, color, from, to, life, age = 0) => ({ x, y, color, from, to, life, age });
+const backOut = k => { k -= 1; return k * k * (2.7 * k + 1.7) + 1; };
+
+function addParticle(x, y, vx, vy, size, life, color) {
+  if (particles.length >= 700) particles.shift();
+  particles.push({ x, y, vx, vy, size, life, color, age: 0, rot: Math.random() * 6, vr: (Math.random() - .5) * 14 });
+}
+
+function sparks(x, y, color, n) {
+  if (particles.length > 450) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = 1 + Math.random() * 3.5;
+    addParticle(x, y, Math.cos(a) * v, Math.sin(a) * v - 1, .04 + Math.random() * .08, .3 + Math.random() * .35, i % 3 ? color : '#ffffff');
+  }
+}
+
+// разлёт осколков
+function burst(c, r, block) {
+  const [light, dark] = block.kind === 'bomb' ? ['#ffd25a', '#ff7a35'] : colorsOf(block, block.max);
+  const x = c + .5, y = r + .5;
+  for (let i = 0; i < 18; i++) {
+    const a = Math.random() * Math.PI * 2, v = 1.5 + Math.random() * 4;
+    addParticle(x + Math.cos(a) * .2, y + Math.sin(a) * .2, Math.cos(a) * v, Math.sin(a) * v - 1.5,
+      .08 + Math.random() * .14, .45 + Math.random() * .4, [light, dark, '#ffffff'][i % 3]);
+  }
+  rings.push(ring(x, y, light, .3, .95, .3));
+  shake = Math.max(shake, 1);
+}
+
+function confetti(n) {
+  const palette = ['#62bdff', '#55e0a2', '#ffd04f', '#ff6b7a', '#ff8ad8'];
+  for (let i = 0; i < n; i++) {
+    addParticle(Math.random() * COLS, -Math.random() * 1.5, (Math.random() - .5) * 3, Math.random() * 2,
+      .1 + Math.random() * .1, 1.2 + Math.random() * .9, palette[i % palette.length]);
+  }
+}
+
+function floatText(x, y, text, color, size) {
+  if (texts.length > 14) texts.shift();
+  texts.push({ x: Math.max(1.1, Math.min(COLS - 1.1, x)), y, text, color, size, age: 0 });
+}
+
+function updateEffects(dt) {
+  time += dt;
+  for (const row of game.grid) {
+    for (const o of row) {
+      if (!o) continue;
+      if (o.flash > 0) o.flash = Math.max(0, o.flash - dt * 7);
+      if (o.pulse > 0) o.pulse = Math.max(0, o.pulse - dt * 6);
+      if (o.pop < 1) o.pop = Math.min(1, o.pop + dt * 3.2);
+    }
+  }
+  for (const p of particles) {
+    p.age += dt;
+    p.vy += 11 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+  }
+  particles = particles.filter(p => p.age < p.life);
+  for (const q of rings) q.age += dt;
+  rings = rings.filter(q => q.age < q.life);
+  for (const t of texts) t.age += dt;
+  texts = texts.filter(t => t.age < 1);
+  for (const g of ghosts) {
+    g.t -= dt;
+    if (g.t <= 0) burst(g.c, g.r, g.block);
+  }
+  ghosts = ghosts.filter(g => g.t > 0);
+  for (const [key, b] of beams) if ((b.age += dt) > .25) beams.delete(key);
+  for (const m of megas) m.age += dt;
+  megas = megas.filter(m => m.age < .7);
+  if (banner && (banner.age += dt) > 2) banner = null;
+  shake = Math.max(0, shake - dt * 9);
+  gatherBump = Math.max(0, gatherBump - dt * 8);
+  const danger = game.grid[ROWS - 2].some(isBlock) || game.grid[ROWS - 1].some(isBlock);
+  fog = danger ? Math.min(1, fog + dt * 2.5) : Math.max(0, fog - dt * 2.5);
+}
+
+/* ================= Рисование ================= */
+let S = 40, dpr = 1, sprites = null;     // S — размер клетки на экране
+
+function makeBallSprite(light, dark, edge) {
+  const r = R * S * dpr, size = Math.ceil(r * 2 + 4), m = size / 2;
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = size;
+  const g = sprite.getContext('2d');
+  const body = g.createRadialGradient(m - r * .3, m - r * .35, r * .05, m, m, r);
+  body.addColorStop(0, '#ffffff');
+  body.addColorStop(.4, light);
+  body.addColorStop(1, dark);
+  g.fillStyle = body;
+  g.beginPath();
+  g.arc(m, m, r, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = Math.max(1, dpr * .7);
+  g.strokeStyle = edge;
+  g.stroke();
+  return sprite;
+}
+
+function resize() {
+  const w = wrap.clientWidth - 12, h = wrap.clientHeight - 4;
+  if (w <= 0 || h <= 0) return;
+  dpr = window.devicePixelRatio || 1;
+  S = Math.min(w / COLS, h / ROWS);
+  canvas.style.width = S * COLS + 'px';
+  canvas.style.height = S * ROWS + 'px';
+  canvas.width = Math.round(S * COLS * dpr);
+  canvas.height = Math.round(S * ROWS * dpr);
+  sprites = {
+    main: makeBallSprite('#ffe27d', '#ffa51a', '#c46a00'),
+    clone: makeBallSprite('#ffc4ee', '#ff54bd', '#a81a74')
+  };
+}
+new ResizeObserver(resize).observe(wrap);
+
+function circle(x, y, r) {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
+function line(x0, y0, x1, y1) {
+  ctx.beginPath();
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.stroke();
+}
+
+function roundedPath(pts, radius) {
+  const n = pts.length;
+  ctx.beginPath();
+  ctx.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);
+  for (let i = 0; i < n; i++) {
+    const [x, y] = pts[i], [nx, ny] = pts[(i + 1) % n];
+    ctx.arcTo(x, y, nx, ny, radius);
+  }
+  ctx.closePath();
+}
+
+// светлый, основной и тёмный цвет кубика
+function colorsOf(block, hp) {
+  if (block.kind === 'bomb') return ['#4b2f8a', '#26154a', '#0d0724'];     // тёмное тело, яркие плитки
+  if (block.kind === 'mega') {
+    const h = Math.round(time * 90) % 360;
+    return [`hsl(${h},95%,64%)`, `hsl(${(h + 70) % 360},80%,48%)`, `hsl(${(h + 70) % 360},75%,28%)`];
+  }
+  if (block.kind === 'special') return ['#ff8ad8', '#9b46d8', '#5c2290'];
+  const k = hp / (game.balls * 2);
+  if (k > 1) return ['#ff6b7a', '#ca2650', '#80132f'];
+  if (k > .75) return ['#ff9d58', '#dd5722', '#8f330d'];
+  if (k > .5) return ['#ffd04f', '#d28f10', '#855706'];
+  if (k > .25) return ['#55e0a2', '#1a9a66', '#0c5f3e'];
+  return ['#62bdff', '#2a69d8', '#173f8c'];
+}
+
+function drawCracks(block, x0, y0, x1, y1) {
+  const left = block.hp / block.max;
+  if (left > .6) return;
+  let seed = block.seed || .5;
+  const next = () => (seed = (seed * 9301 + .49297) % 1);
+  ctx.strokeStyle = 'rgba(20,10,40,.3)';
+  ctx.lineWidth = S * .028;
+  for (let i = 0; i < (left > .3 ? 2 : 3); i++) {
+    const side = Math.floor(next() * 4), along = next();
+    let x = side === 1 ? x1 : side === 3 ? x0 : x0 + (x1 - x0) * along;
+    let y = side === 0 ? y0 : side === 2 ? y1 : y0 + (y1 - y0) * along;
+    const tx = (x0 + x1) / 2 + (next() - .5) * S * .3, ty = (y0 + y1) / 2 + (next() - .5) * S * .3;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 1; k <= 3; k++) {
+      ctx.lineTo(x + (tx - x) * k / 3 + (next() - .5) * S * .18, y + (ty - y) * k / 3 + (next() - .5) * S * .18);
+    }
+    ctx.stroke();
+  }
+}
+
+// цвет между двумя hex-цветами (k от 0 до 1)
+function mix(a, b, k) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = shift => Math.round(((pa >> shift) & 255) * (1 - k) + ((pb >> shift) & 255) * k);
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+
+// где на треугольнике лучше всего стоит число: точка, от которой рамка текста дальше всего от краёв.
+// Считается один раз для каждого поворота и длины числа (в долях клетки от её центра).
+const labelSpots = {};
+function triLabel(tri, digits) {
+  const key = tri * 10 + digits;
+  if (labelSpots[key]) return labelSpots[key];
+  const font = digits <= 2 ? .3 : digits === 3 ? .25 : .2;
+  const w = digits * font * .64, h = font * .72;                       // рамка текста
+  const half = .5 - TRI_INSET;
+  const pts = corners(-half, -half, half, half, tri);
+  const room = (x, y) => {                                              // запас до ближайшего края, > 0 — внутри
+    let worst = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+      const len = Math.hypot(bx - ax, by - ay);
+      worst = Math.min(worst, -((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / len);
+    }
+    return worst;
+  };
+  let best = [0, 0], bestRoom = -Infinity;
+  for (let x = -half; x <= half; x += .01) {
+    for (let y = -half; y <= half; y += .01) {
+      let m = Infinity;
+      for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) m = Math.min(m, room(x + dx * w / 2, y + dy * h / 2));
+      if (m > bestRoom) { bestRoom = m; best = [x, y]; }
+    }
+  }
+  return labelSpots[key] = { font, x: best[0], y: best[1] };
+}
+
+// блок 3×3: девять плиток по числу клеток взрыва, внешние восемь вспыхивают по кругу
+const RING_INDEX = [0, 1, 2, 7, -1, 3, 6, 5, 4];
+function drawBombTiles(x0, y0, w, h) {
+  const size = Math.min(w, h), pad = size * .07, gap = size * .05;
+  const t = (size - pad * 2 - gap * 2) / 3;
+  const gx = x0 + (w - size) / 2 + pad, gy = y0 + (h - size) / 2 + pad;
+  for (let i = 0; i < 9; i++) {
+    const k = RING_INDEX[i];
+    const glow = k < 0 ? .5 + .5 * Math.sin(time * 9) : Math.pow(Math.max(0, Math.sin(time * 6 - k * Math.PI / 4)), 2);
+    const tx = gx + (i % 3) * (t + gap), ty = gy + Math.floor(i / 3) * (t + gap);
+    const fill = ctx.createLinearGradient(0, ty, 0, ty + t);
+    fill.addColorStop(0, mix('#ffb347', '#fff1a8', glow));
+    fill.addColorStop(1, mix('#ff6a2a', '#ffb347', glow));
+    ctx.fillStyle = fill;
+    roundedPath([[tx, ty], [tx + t, ty], [tx + t, ty + t], [tx, ty + t]], t * .28);
+    ctx.fill();
+  }
+}
+
+function drawBlock(block, c, r) {
+  let grow = 1;
+  if (block.pop < 1) {
+    if (block.pop <= 0) return;
+    grow = backOut(block.pop);
+  }
+  const flash = block.flash || 0;
+  const tri = block.tri >= 0, bomb = block.kind === 'bomb';
+  const half = (S / 2 - S * (tri ? TRI_INSET : .05) - flash * S * .025) * grow;
+  const cx = (c + .5) * S, cy = (r + .5) * S;
+  const x0 = cx - half, y0 = cy - half, x1 = cx + half, y1 = cy + half;
+  const depth = S * (tri ? .05 : .075) * grow;
+  const radius = S * (tri ? .04 : .13);       // у треугольника углы почти острые: он не «тает» и совпадает с хитбоксом
+  const [light, dark, edge] = colorsOf(block, block.hp);
+
+  let pts;
+  ctx.fillStyle = edge;                       // объёмная боковина
+  if (tri) {
+    const base = corners(x0, y0, x1, y1, block.tri);
+    roundedPath(base.map(([x, y]) => [x, y + depth / 2]), radius);
+    ctx.fill();
+    pts = base.map(([x, y]) => [x, y - depth / 2]);
+  } else {
+    roundedPath(corners(x0, y0 + depth, x1, y1, -1), radius);
+    ctx.fill();
+    pts = corners(x0, y0, x1, y1 - depth, -1);
+  }
+  const top = tri ? y0 - depth / 2 : y0, bottom = tri ? y1 - depth / 2 : y1 - depth;
+  const gradient = ctx.createLinearGradient(0, top, 0, bottom);
+  gradient.addColorStop(0, light);
+  gradient.addColorStop(1, dark);
+  ctx.fillStyle = gradient;
+  roundedPath(pts, radius);
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  if (bomb) {
+    drawBombTiles(x0, top, x1 - x0, bottom - top);
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,.22)';
+    ctx.fillRect(x0, top, x1 - x0, S * .12);
+  }
+  drawCracks(block, x0, top, x1, bottom);
+  if (block.kind === 'special' || block.kind === 'mega') {   // перелив
+    const shift = (time * .9 % 1.6) * S * 1.6;
+    ctx.strokeStyle = 'rgba(255,255,255,.3)';
+    ctx.lineWidth = S * .16;
+    line(x0 - S + shift, y1, x0 - S * .4 + shift, y0);
+  }
+  if (block.kind === 'mega') {               // крутящиеся лучи
+    ctx.strokeStyle = 'rgba(255,255,255,.55)';
+    ctx.lineWidth = S * .045;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      const a = time * 1.4 + i * Math.PI / 4;
+      line(cx + Math.cos(a) * S * .31, cy - depth / 2 + Math.sin(a) * S * .31,
+           cx + Math.cos(a) * S * .43, cy - depth / 2 + Math.sin(a) * S * .43);
+    }
+  }
+  if (flash > 0) {                           // вспышка при ударе
+    ctx.fillStyle = `rgba(255,255,255,${flash * .5})`;
+    ctx.fillRect(x0 - 2, y0 - depth - 2, x1 - x0 + 4, y1 - y0 + depth * 2 + 4);
+  }
+  ctx.restore();
+
+  if (bomb) {                                // яркая пульсирующая рамка
+    ctx.strokeStyle = `rgba(255,170,60,${.6 + .35 * Math.sin(time * 6)})`;
+    ctx.lineWidth = S * .05;
+    roundedPath(pts, radius);
+    ctx.stroke();
+  }
+
+  const digits = String(block.hp).length;     // длинные числа делаем мельче
+  let tx = cx, ty = cy - depth / 2, size = (bomb ? .32 : .35) * (digits <= 3 ? 1 : digits === 4 ? .8 : .65);
+  if (tri) {
+    const spot = triLabel(block.tri, Math.min(digits, 4));
+    tx = cx + spot.x * S * grow;
+    ty = cy + spot.y * S * grow - depth / 2;
+    size = spot.font * (digits > 4 ? 4 / digits : 1);
+  }
+  ctx.font = `900 ${S * size * grow}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (bomb) {                                // на ярких плитках число обводим
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = S * .09;
+    ctx.strokeStyle = '#1a0a30';
+    ctx.strokeText(block.hp, tx, ty);
+    ctx.lineJoin = 'miter';
+  } else {
+    ctx.fillStyle = 'rgba(0,0,0,.35)';
+    ctx.fillText(block.hp, tx, ty + S * .03);
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(block.hp, tx, ty);
+}
+
+// фон под блоками 3×3: показывает, какие клетки он заденет
+function drawBombAreas() {
+  const lift = shiftT * shiftT * shiftRows;
+  game.grid.forEach((row, r) => row.forEach((o, c) => {
+    if (!o || o.kind !== 'bomb' || o.pop < 1) return;
+    const pad = S * .06;
+    ctx.save();
+    ctx.setLineDash([S * .13, S * .1]);
+    ctx.lineDashOffset = -time * S * .5;
+    ctx.strokeStyle = `rgba(255,170,60,${.4 + .2 * Math.sin(time * 6)})`;
+    ctx.lineWidth = S * .035;
+    roundedPath(corners((c - 1) * S + pad, (r - lift - 1) * S + pad, (c + 2) * S - pad, (r - lift + 2) * S - pad, -1), S * .2);
+    ctx.stroke();
+    ctx.restore();
+  }));
+}
+
+// кубик, который вот-вот взорвётся по цепочке
+function drawGhost(g) {
+  const tri = g.block.tri >= 0, pad = S * (tri ? TRI_INSET : .05);
+  ctx.fillStyle = `rgba(255,255,255,${.78 + .22 * Math.sin(time * 40)})`;
+  roundedPath(corners(g.c * S + pad, g.r * S + pad, (g.c + 1) * S - pad, (g.r + 1) * S - pad, g.block.tri), S * (tri ? .04 : .13));
+  ctx.fill();
+}
+
+function doubleArrow(size, angle) {
+  const a = size * .19, h = size * .075;
+  ctx.save();
+  ctx.rotate(angle);
+  ctx.beginPath();
+  ctx.moveTo(-a, 0); ctx.lineTo(a, 0);
+  ctx.moveTo(-a + h, -h); ctx.lineTo(-a, 0); ctx.lineTo(-a + h, h);
+  ctx.moveTo(a - h, -h); ctx.lineTo(a, 0); ctx.lineTo(a - h, h);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawItem(item, c, r) {
+  let grow = 1;
+  if (item.pop < 1) {
+    if (item.pop <= 0) return;
+    grow = backOut(item.pop);
+  }
+  const s = S * grow * (1 + .07 * Math.sin(time * 5 + item.id % 7) + (item.pulse || 0) * .22);
+  const color = ITEM_COLOR[item.item];
+  ctx.save();
+  ctx.translate((c + .5) * S, (r + .5) * S);
+  ctx.fillStyle = color;
+  ctx.globalAlpha = item.used ? .38 : .16;
+  circle(0, 0, s * .42);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#1b204a';
+  circle(0, 0, s * .29);
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = s * .05;
+  ctx.setLineDash([s * .16, s * .1]);
+  ctx.lineDashOffset = -time * S * .5;
+  circle(0, 0, s * .34);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.lineWidth = s * .055;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.fillStyle = color;
+  if (item.item === 'plus' || item.item === 'multi') {
+    ctx.font = `900 ${s * .27}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(item.item === 'plus' ? '+5' : '×3', 0, s * .01);
+  } else if (item.item === 'laserH') doubleArrow(s, 0);
+  else if (item.item === 'laserV') doubleArrow(s, Math.PI / 2);
+  else if (item.item === 'cross') { doubleArrow(s, 0); doubleArrow(s, Math.PI / 2); }
+  else if (item.item === 'diag') { doubleArrow(s, Math.PI / 4); doubleArrow(s, -Math.PI / 4); }
+  else if (item.item === 'scatter') {        // три стрелки: влево, прямо, вправо
+    ctx.translate(0, s * .11);
+    const len = s * .27, h = s * .07;
+    for (const a of [-Math.PI / 4, 0, Math.PI / 4]) {
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(0, -len);
+      ctx.moveTo(-h, -len + h); ctx.lineTo(0, -len); ctx.lineTo(h, -len + h);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+// сплошной красный туман на всю последнюю строчку
+function drawFog() {
+  if (fog <= 0) return;
+  const w = COLS * S, top = (ROWS - 1) * S, bottom = ROWS * S;
+  const power = fog * (.85 + .15 * Math.sin(time * 3));
+  const gradient = ctx.createLinearGradient(0, top - S * .3, 0, bottom);
+  gradient.addColorStop(0, 'rgba(255,50,75,0)');
+  gradient.addColorStop(.35, `rgba(255,50,75,${.24 * power})`);
+  gradient.addColorStop(1, `rgba(255,50,75,${.46 * power})`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, top - S * .3, w, S * 1.3);
+  for (let layer = 0; layer < 2; layer++) {  // плавные волны
+    ctx.beginPath();
+    ctx.moveTo(0, bottom);
+    for (let i = 0; i <= 40; i++) {
+      const x = w * i / 40;
+      ctx.lineTo(x, top + S * (.08 + layer * .22) + Math.sin(i * .5 + time * (1.6 - layer * 2.8)) * S * .07);
+    }
+    ctx.lineTo(w, bottom);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255,70,95,${.12 * power})`;
+    ctx.fill();
+  }
+}
+
+function drawBeams() {
+  const L = (COLS + ROWS) * S;
+  ctx.lineCap = 'round';
+  for (const b of beams.values()) {
+    const k = Math.max(0, 1 - b.age / .25);
+    const x = (b.c + .5) * S, y = (b.r + .5) * S;
+    for (const [dr, dc] of b.dirs) {
+      ctx.globalAlpha = k * .55;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = S * .32 * k + 1;
+      line(x - dc * L, y - dr * L, x + dc * L, y + dr * L);
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = S * .08 * k + .5;
+      line(x - dc * L, y - dr * L, x + dc * L, y + dr * L);
+    }
+  }
+  for (const m of megas) {
+    if (m.age < 0) continue;
+    const reach = Math.min(1, m.age / .4) * ROWS * S;
+    const k = m.age < .4 ? 1 : Math.max(0, 1 - (m.age - .4) / .3);
+    const x = (m.c + .5) * S, y = (m.r + .5) * S;
+    const hue = Math.round(time * 400) % 360;
+    EIGHT.forEach(([dr, dc], i) => {
+      ctx.globalAlpha = k * .7;
+      ctx.strokeStyle = `hsl(${(hue + i * 45) % 360},100%,62%)`;
+      ctx.lineWidth = S * .38 * k + 1;
+      line(x, y, x + dc * reach, y + dr * reach);
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = S * .11 * k + .5;
+      line(x, y, x + dc * reach, y + dr * reach);
+    });
+    ctx.globalAlpha = k * .8;
+    ctx.fillStyle = '#ffffff';
+    circle(x, y, S * .45 * k);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawRings() {
+  for (const q of rings) {
+    if (q.age < 0) continue;
+    const k = Math.min(1, q.age / q.life);
+    ctx.globalAlpha = 1 - k;
+    ctx.strokeStyle = q.color;
+    ctx.lineWidth = S * .11 * (1 - k) + 1;
+    circle(q.x * S, q.y * S, S * (q.from + (q.to - q.from) * (1 - (1 - k) ** 2)));
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    const size = p.size * S;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, 2 * (1 - p.age / p.life)));
+    ctx.translate(p.x * S, p.y * S);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(-size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+}
+
+function drawTexts() {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const t of texts) {
+    const size = t.size * S * backOut(Math.min(1, t.age / .25));
+    if (size < 2) continue;
+    ctx.globalAlpha = t.age > .65 ? Math.max(0, (1 - t.age) / .35) : 1;
+    ctx.font = `900 ${size}px system-ui, sans-serif`;
+    ctx.lineWidth = S * .09;
+    ctx.strokeStyle = 'rgba(14,16,42,.85)';
+    const y = (t.y - t.age * .7) * S;
+    ctx.strokeText(t.text, t.x * S, y);
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.text, t.x * S, y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawBanner() {
+  if (!banner) return;
+  const w = COLS * S, grow = backOut(Math.min(1, banner.age / .35));
+  ctx.save();
+  ctx.globalAlpha = banner.age > 1.6 ? Math.max(0, (2 - banner.age) / .4) : 1;
+  ctx.translate(w / 2, ROWS * S * .62);
+  ctx.scale(Math.max(.01, grow), Math.max(.01, grow));
+  const bw = S * 7, bh = S * 1.8;
+  const gradient = ctx.createLinearGradient(-bw / 2, 0, bw / 2, 0);
+  gradient.addColorStop(0, '#7b3fe4');
+  gradient.addColorStop(1, '#e0468c');
+  ctx.fillStyle = gradient;
+  roundedPath(corners(-bw / 2, -bh / 2, bw / 2, bh / 2, -1), S * .35);
+  ctx.fill();
+  ctx.strokeStyle = '#ffcf5c';
+  ctx.lineWidth = S * .06;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `900 ${S * .66}px system-ui, sans-serif`;
+  ctx.fillText(banner.title, 0, -S * .27);
+  ctx.fillStyle = '#ffe9a8';
+  ctx.font = `700 ${S * .33}px system-ui, sans-serif`;
+  ctx.fillText(banner.sub, 0, S * .4);
+  ctx.restore();
+}
+
+function drawBall(x, y, sprite = sprites.main, scale = 1) {
+  const d = sprite.width / dpr * scale;
+  ctx.drawImage(sprite, x * S - d / 2, y * S - d / 2, d, d);
+}
+
+function drawCount(n, x, y, color = '#c9ceff') {
+  const right = x < COLS - 1.3;
+  ctx.font = `800 ${S * .3}px system-ui, sans-serif`;
+  ctx.textAlign = right ? 'left' : 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText('x' + n, (x + (right ? .27 : -.27)) * S, (y - .04) * S);
+}
+
+function drawBalls() {
+  if (phase === 'shoot') {
+    if (toLaunch > 0) {
+      const crowded = firstX !== null && Math.abs(firstX - game.launchX) < 1.3;
+      drawBall(game.launchX, FLOOR);
+      drawCount(toLaunch, game.launchX, crowded ? FLOOR - .42 : FLOOR);
+    }
+    if (firstX !== null) {
+      drawBall(firstX, FLOOR, sprites.main, 1 + gatherBump * .2);
+      drawCount(arrived, firstX, FLOOR);
+    }
+    for (const b of balls) drawBall(b.x, b.y, b.clone ? sprites.clone : sprites.main);
+  } else {
+    if (phase !== 'over') {                  // кольцо под пальцем: «стреляй»
+      ctx.strokeStyle = `rgba(255,207,92,${.55 - .25 * Math.sin(time * 4)})`;
+      ctx.lineWidth = S * .035;
+      circle(game.launchX * S, FLOOR * S, S * (R + .08 + .03 * Math.sin(time * 4)));
+      ctx.stroke();
+    }
+    drawBall(game.launchX, FLOOR);
+    drawCount(roundBalls(), game.launchX, FLOOR, game.boost ? '#ffcf5c' : undefined);
+  }
+}
+
+// траектория прицела: до трёх отрезков с отскоками
+function aimPath(dir) {
+  const ghost = { x: game.launchX, y: FLOOR, vx: dir.x, vy: dir.y };
+  const pts = [[ghost.x, ghost.y]];
+  let travelled = 0, bounces = 0, tail = Infinity;
+  while (travelled < 40 && tail > 0) {
+    advance(ghost, .03, game.grid);
+    travelled += .03;
+    tail -= .03;
+    if (ghost.bounced) {
+      pts.push([ghost.x, ghost.y]);
+      if (++bounces === 2) tail = 1.5;
+      if (bounces === 3) return pts;
+    }
+    if (ghost.vy > 0 && ghost.y >= FLOOR) break;
+  }
+  pts.push([ghost.x, ghost.y]);
+  return pts;
+}
+
+function drawAim() {
+  const pts = aimPath(aim);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = S * .06;
+  for (let i = 0; i + 1 < pts.length && i < 3; i++) {
+    ctx.strokeStyle = `rgba(255,222,140,${[.9, .55, .3][i]})`;
+    line(pts[i][0] * S, pts[i][1] * S, pts[i + 1][0] * S, pts[i + 1][1] * S);
+  }
+  const [[ax, ay], [bx, by]] = pts;          // бегущие точки показывают направление
+  const len = Math.hypot(bx - ax, by - ay);
+  ctx.fillStyle = '#ffffff';
+  for (let d = (time * 2.5) % .6; d < len; d += .6) {
+    circle((ax + (bx - ax) * d / len) * S, (ay + (by - ay) * d / len) * S, S * .065);
+    ctx.fill();
+  }
+  if (pts.length > 2) {                      // место первого удара
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = S * .045;
+    circle(bx * S, by * S, S * R * (1.25 + .15 * Math.sin(time * 7)));
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.4)';
+    ctx.fill();
+  }
+}
+
+function drawCancel() {
+  ctx.font = `700 ${S * .32}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ff8a95';
+  ctx.fillText('✕ отмена', Math.max(1, Math.min(COLS - 1, game.launchX)) * S, (FLOOR - .75) * S);
+}
+
+function draw() {
+  if (!sprites) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const background = ctx.createLinearGradient(0, 0, 0, ROWS * S);
+  background.addColorStop(0, '#161b40');
+  background.addColorStop(1, '#0d0f27');
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, COLS * S, ROWS * S);
+  ctx.fillStyle = 'rgba(255,255,255,.028)';
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      roundedPath(corners(c * S + 1.5, r * S + 1.5, (c + 1) * S - 1.5, (r + 1) * S - 1.5, -1), S * .12);
+      ctx.fill();
+    }
+  }
+
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - .5) * shake * S * .055, (Math.random() - .5) * shake * S * .055);
+
+  const lift = shiftT * shiftT * shiftRows;  // кубики плавно съезжают вниз
+  game.grid.forEach((row, r) => row.forEach((o, c) => {
+    if (!o) return;
+    if (o.item) drawItem(o, c, r - lift);
+    else drawBlock(o, c, r - lift);
+  }));
+  drawBombAreas();
+  for (const g of ghosts) drawGhost(g);
+  drawFog();
+  drawBeams();
+  drawRings();
+  drawParticles();
+  if (aimId !== null && (phase === 'aim' || phase === 'shift')) {
+    if (aim) drawAim(); else drawCancel();
+  }
+  drawBalls();
+  drawTexts();
+  ctx.restore();
+  drawBanner();
+}
+
+/* ================= Экраны и кнопки ================= */
+function show(name) {
+  view = name;
+  $('menu').classList.toggle('hidden', name !== 'menu');
+  $('game').classList.toggle('hidden', name !== 'game');
+  $('over').classList.add('hidden');
+}
+
+function cancelAim() {
+  aim = null;
+  aimId = null;
+}
+
+function updateHud() {
+  setText('roundEl', game.round);
+  setBump('totalEl', fmt(game.damage), 1.28);
+  setBump('roundDmgEl', fmt(game.roundDamage), 1.22);
+  setText('ballsEl', fmt(roundBalls()));
+  setText('pendingBadge', '+' + game.pending);
+  $('pendingBadge').classList.toggle('hidden', !game.pending);
+  $('boostBadge').classList.toggle('hidden', !game.boost);
+  $('recallBtn').disabled = phase !== 'shoot';
+  // раунд затянулся, одинокие шарики застряли — подсвечиваем «Вернуть шарики»
+  const dragging = phase === 'shoot' && toLaunch === 0 && shootAge > STRAGGLER_TIME && balls.filter(b => b.state === 'fly').length <= 5;
+  $('recallBtn').classList.toggle('hint', dragging);
+}
+
+function openGame() {
+  if (!game) {
+    game = save.game || newGame();
+    if (!save.game) { save.game = game; persist(); }
+    phase = 'aim';
+    lost = false;
+    balls = []; particles = []; rings = []; texts = []; ghosts = []; megas = []; banner = null;
+    beams.clear();
+    shake = 0; shiftT = 0; fog = 0;
+    $('totalEl').textContent = fmt(game.damage);
+    $('roundDmgEl').textContent = fmt(game.roundDamage);
+  }
+  cancelAim();
+  show('game');
+  resize();
+  updateHud();
+}
+
+function openMenu() {
+  cancelAim();
+  if (phase === 'over') game = null;
+  show('menu');
+  const g = game || save.game;
+  setText('menuNow', g ? `Раунд ${g.round} · урон ${fmt(g.damage)}` : 'Новая игра');
+  setText('menuBest', 'Лучшая игра: ' + fmt(save.best));
+  setText('playLabel', g ? 'Дальше' : 'Играть');
+}
+
+// цифра «накручивается» от нуля
+function countUp(id, value) {
+  const start = performance.now();
+  const tick = now => {
+    const k = phase === 'over' ? Math.max(0, Math.min(1, (now - start) / 900)) : 1;
+    $(id).textContent = fmt(Math.round(value * (1 - (1 - k) ** 3)));
+    if (k < 1) requestAnimationFrame(tick);
+  };
+  tick(start);
+}
+
+function showOver() {
+  phase = 'over';
+  const record = game.prevBest > 0 && game.damage > game.prevBest;
+  $('record').classList.toggle('hidden', !record);
+  if (record) confetti(120);
+  setText('oRound', game.round);
+  setText('oBest', fmt(save.best));
+  countUp('oDamage', game.damage);
+  $('over').classList.remove('hidden');
+}
+
+function updateSpeedButton() {
+  $('speedBtn').classList.toggle('on', fast);
+  setText('speedLabel', fast ? 'Ускорено ×' + FAST : 'Ускорить');
+}
+
+$('playBtn').onclick = openGame;
+$('backBtn').onclick = openMenu;
+$('menuBtn').onclick = openMenu;
+$('againBtn').onclick = () => { game = null; openGame(); };
+$('recallBtn').onclick = recall;
+$('speedBtn').onclick = () => {
+  fast = !fast;
+  store.set('fast', fast ? '1' : '0');
+  updateSpeedButton();
+};
+
+/* ---- прицеливание ---- */
+const canAim = () => phase === 'aim' || (phase === 'shift' && !lost);
+
+function aimFrom(e) {
+  const box = canvas.getBoundingClientRect();
+  const dx = (e.clientX - box.left) / S - game.launchX;
+  const dy = (e.clientY - box.top) / S - FLOOR;
+  if (dy > -.2) return null;                  // палец ниже шарика — отмена выстрела
+  const angle = Math.max(MIN_ANGLE, Math.min(Math.PI - MIN_ANGLE, Math.atan2(-dy, dx)));
+  return { x: Math.cos(angle), y: -Math.sin(angle) };
+}
+
+wrap.addEventListener('pointerdown', e => {
+  if (!canAim() || aimId !== null) return;
+  aimId = e.pointerId;
+  try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+  aim = aimFrom(e);
+});
+wrap.addEventListener('pointermove', e => {
+  if (e.pointerId === aimId) aim = aimFrom(e);
+});
+wrap.addEventListener('pointerup', e => {
+  if (e.pointerId !== aimId) return;
+  const dir = aimFrom(e);
+  cancelAim();
+  if (dir && canAim()) fire(dir);
+});
+wrap.addEventListener('pointercancel', e => {
+  if (e.pointerId === aimId) cancelAim();
+});
+
+// кнопка/жест «назад» на телефоне (вызывается из APK)
+window.onAndroidBack = () => {
+  if (view === 'menu') return false;
+  if (aimId !== null) cancelAim(); else openMenu();
+  return true;
+};
+document.addEventListener('visibilitychange', cancelAim);
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---- летающие квадратики в меню ---- */
+for (let i = 0; i < 12; i++) {
+  const el = document.createElement('i');
+  const size = 14 + Math.random() * 32;
+  el.style.cssText = `left:${Math.random() * 92}%;width:${size}px;height:${size}px;` +
+    `background:${['#62bdff', '#55e0a2', '#ffd04f', '#ff8ad8', '#ff9d58'][i % 5]};` +
+    `animation-duration:${11 + Math.random() * 14}s;animation-delay:${-Math.random() * 25}s`;
+  $('floats').append(el);
+}
+
+/* ================= Главный цикл ================= */
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  if (view === 'game') {
+    acc += dt * (fast ? FAST : 1);
+    while (acc >= STEP) { update(STEP); acc -= STEP; }
+    updateEffects(dt);
+    draw();
+    updateHud();
+  }
+  requestAnimationFrame(frame);
+}
+
+updateSpeedButton();
+openMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
