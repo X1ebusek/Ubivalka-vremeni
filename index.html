@@ -1045,7 +1045,7 @@ canvas.addEventListener('contextrestored', () => { sprites = null; resize(); });
 
 function circle(x, y, r) {
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(x, y, r > 0 ? r : 0, 0, Math.PI * 2);        // из-за округления радиус бывает чуть меньше нуля (-4e-15), а canvas на такое падает
 }
 
 function line(x0, y0, x1, y1) {
@@ -1061,7 +1061,7 @@ function roundedPath(pts, radius, g = ctx) {
   g.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);
   for (let i = 0; i < n; i++) {
     const [x, y] = pts[i], [nx, ny] = pts[(i + 1) % n];
-    g.arcTo(x, y, nx, ny, radius);
+    g.arcTo(x, y, nx, ny, radius > 0 ? radius : 0);
   }
   g.closePath();
 }
@@ -1590,6 +1590,8 @@ function drawCancel() {
 
 function draw() {
   if (!sprites) return;
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(bg, 0, 0);                   // готовый фон
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1890,6 +1892,8 @@ function fail(e) {
   failures = t - lastFail < 4000 ? failures + 1 : 1;
   lastFail = t;
   try { store.set('lastError', String((e && (e.stack || e.message)) || e).slice(0, 300)); } catch (x) {}
+  // кадр мог оборваться посреди рисования (прозрачность, сдвиг и сохранённые состояния остались) — это давало «призраков»; холст сбрасываем целиком
+  try { canvas.width = canvas.width; draw(); } catch (x) {}
   try { recover(failures); } catch (x) { try { hardReset(); } catch (y) {} }
 }
 
