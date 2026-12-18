@@ -419,10 +419,30 @@ jobs:
           pass=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d ' \r\n')
           echo "KEYSTORE_BASE64: получено ${#KEYSTORE_BASE64} символов, после очистки ${#clean} (должно быть 3400)"
           echo "KEYSTORE_PASSWORD: ${#pass} символов (должно быть 28)"
-          if ! printf '%s' "$clean" | base64 -d > android/key.p12 2>/dev/null; then
-            echo "::error::KEYSTORE_BASE64 вставлен неправильно: после очистки ${#clean} символов, а должно быть 3400. Скорее всего, скопировано не целиком. Скопируй блок 2 из файла xleb-secrets.txt до самого конца, одной строкой."
-            exit 1
-          fi
+          # ключ PKCS12 начинается с "MII", а его длина записана в заголовке: лишнее до и после отбрасываем
+          set +e
+          CLEAN="$clean" python3 -I - <<'PY'
+          import os, sys, base64
+          s = os.environ['CLEAN']
+          i = s.find('MII')
+          if i < 0:
+              print('::error::В KEYSTORE_BASE64 нет ключа: текст должен начинаться с MII. Скопируй блок 2 из xleb-secrets.txt.')
+              sys.exit(2)
+          s = s[i:]
+          h = base64.b64decode(s[:8])[:4]
+          if h[0] != 0x30 or h[1] != 0x82:
+              print('::error::KEYSTORE_BASE64 повреждён в начале. Скопируй блок 2 из xleb-secrets.txt заново.')
+              sys.exit(3)
+          n = 4 + (h[2] << 8 | h[3])
+          need = ((n + 2) // 3) * 4
+          if len(s) < need:
+              print('::error::KEYSTORE_BASE64 скопирован не до конца: не хватает %d символов. Выдели блок 2 до самого конца.' % (need - len(s)))
+              sys.exit(4)
+          open('android/key.p12', 'wb').write(base64.b64decode(s[:need])[:n])
+          PY
+          rc=$?
+          set -e
+          [ $rc -eq 0 ] || exit 1
           if ! keytool -list -keystore android/key.p12 -storetype PKCS12 -storepass "$pass" -alias xleb > /dev/null 2>&1; then
             echo "::error::Ключ не открылся. Проверь секреты: KEYSTORE_PASSWORD (блок 1) и KEYSTORE_BASE64 (блок 2 целиком)."
             exit 1
