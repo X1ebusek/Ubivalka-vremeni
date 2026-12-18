@@ -408,12 +408,19 @@ jobs:
             exit 1
           fi
           # при вставке с телефона легко прихватить пробел, перенос строки или кавычку — лишнее убираем
-          clean=$(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=')
+          # если вставили лишнее (заголовок, пароль), берём только длинные строки из символов base64
+          clean=$(printf '%s\n' "$KEYSTORE_BASE64" | tr -d '\r' | sed -E 's/[[:space:]]//g; s/^[A-Za-z_0-9]{0,30}[:=](.{60,})$/\1/' | awk '
+            /^[A-Za-z0-9+\/=]+$/ { cur = cur $0; if (length(cur) > length(best)) best = cur; next }
+            { cur = "" }
+            END { printf "%s", best }' || true)
+          if [ -z "$clean" ]; then
+            clean=$(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=')
+          fi
           pass=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d ' \r\n')
           echo "KEYSTORE_BASE64: получено ${#KEYSTORE_BASE64} символов, после очистки ${#clean} (должно быть 3400)"
           echo "KEYSTORE_PASSWORD: ${#pass} символов (должно быть 28)"
           if ! printf '%s' "$clean" | base64 -d > android/key.p12 2>/dev/null; then
-            echo "::error::KEYSTORE_BASE64 вставлен неправильно, его не удалось расшифровать. Скопируй блок 2 из файла xleb-secrets.txt целиком, одной строкой."
+            echo "::error::KEYSTORE_BASE64 вставлен неправильно: после очистки ${#clean} символов, а должно быть 3400. Скорее всего, скопировано не целиком. Скопируй блок 2 из файла xleb-secrets.txt до самого конца, одной строкой."
             exit 1
           fi
           if ! keytool -list -keystore android/key.p12 -storetype PKCS12 -storepass "$pass" -alias xleb > /dev/null 2>&1; then
