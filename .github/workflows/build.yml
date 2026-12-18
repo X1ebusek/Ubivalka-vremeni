@@ -443,10 +443,27 @@ jobs:
           rc=$?
           set -e
           [ $rc -eq 0 ] || exit 1
-          if ! keytool -list -keystore android/key.p12 -storetype PKCS12 -storepass "$pass" -alias xleb > /dev/null 2>&1; then
-            echo "::error::Ключ не открылся. Проверь секреты: KEYSTORE_PASSWORD (блок 1) и KEYSTORE_BASE64 (блок 2 целиком)."
+          # контрольная сумма файла ключа (это не секрет): так видно, цел ли ключ после копирования
+          exp=f13ea84aa41ea2f8e415a44dc6a7a250a6eb5f6a086beccce3f7029420be0827
+          got=$(sha256sum android/key.p12 | cut -d' ' -f1)
+          if [ "$got" != "$exp" ]; then
+            echo "::error::KEYSTORE_BASE64 скопирован с ошибками: внутри ключа лишние или потерянные символы. Удали секрет и создай заново: блок 2 из xleb-secrets.txt целиком."
             exit 1
           fi
+          echo "KEYSTORE_BASE64: ключ цел, контрольная сумма совпала"
+          # пароль: если вставили лишнее, пробуем каждое слово по очереди
+          found=""
+          for cand in "$pass" "${pass:0:28}" "${pass: -28}" $(printf '%s' "$KEYSTORE_PASSWORD" | tr -c 'A-Za-z0-9' ' '); do
+            if keytool -list -keystore android/key.p12 -storetype PKCS12 -storepass "$cand" -alias xleb > /dev/null 2>&1; then
+              found="$cand"
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "::error::Ключ цел, но пароль не подошёл. KEYSTORE_PASSWORD должен быть блоком 1 из xleb-secrets.txt (28 символов), сейчас ${#pass}."
+            exit 1
+          fi
+          pass="$found"
           echo "::add-mask::$pass"
           echo "KEYSTORE_PASSWORD=$pass" >> "$GITHUB_ENV"
 
