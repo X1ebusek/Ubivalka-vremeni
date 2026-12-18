@@ -1,0 +1,443 @@
+name: Build APK
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Проверить, что игра на месте
+        run: |
+          test -f index.html || { echo "::error::В корне репозитория нет файла index.html"; exit 1; }
+
+      - name: Создать Android-проект
+        run: |
+          src=android/app/src/main
+          pkg=$src/java/com/timekillers/games
+          mkdir -p $pkg $src/assets $src/res/drawable-nodpi $src/res/values $src/res/mipmap-anydpi-v26
+          cp index.html $src/assets/index.html
+
+          cat > android/settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'games'
+          include ':app'
+          EOF
+
+          cat > android/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > android/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          EOF
+
+          cat > android/app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.timekillers.games'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'com.timekillers.games'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode System.getenv('VERSION_CODE').toInteger()
+                  versionName System.getenv('VERSION_NAME')
+              }
+
+              signingConfigs {
+                  games {
+                      storeFile rootProject.file('key.p12')
+                      storeType 'pkcs12'
+                      storePassword System.getenv('KEYSTORE_PASSWORD')
+                      keyAlias 'xleb'
+                      keyPassword System.getenv('KEYSTORE_PASSWORD')
+                  }
+              }
+
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.games
+                  }
+              }
+          }
+          EOF
+
+          cat > $src/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="Убивалки"
+                  android:theme="@style/AppTheme">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > $pkg/MainActivity.java <<'EOF'
+          package com.timekillers.games;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.os.Bundle;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import android.view.View;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  web = new WebView(this);
+                  web.setBackgroundColor(0xFF171A36);
+                  web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  web.setHapticFeedbackEnabled(false);
+                  web.setOnLongClickListener(v -> true);
+
+                  WebSettings settings = web.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setTextZoom(100);
+                  settings.setMediaPlaybackRequiresUserGesture(false);   // звук не должен ждать касания после возвращения в приложение
+
+                  web.addJavascriptInterface(new Store(), "AndroidStore");
+                  setContentView(web);
+                  web.loadUrl("file:///android_asset/index.html");
+              }
+
+              // счётчик урона и сохранённая игра лежат в настройках приложения
+              public class Store {
+                  @JavascriptInterface
+                  public String load(String key) {
+                      return getPreferences(MODE_PRIVATE).getString(key, "");
+                  }
+
+                  @JavascriptInterface
+                  public void save(String key, String value) {
+                      getPreferences(MODE_PRIVATE).edit().putString(key, value).apply();
+                  }
+
+                  // слабая вибрация: ms — длина, amp — сила 1…255 (игра вызывает это при хороших выстрелах)
+                  @JavascriptInterface
+                  public void vibrate(int ms, int amp) {
+                      try {
+                          Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                          if (v == null || !v.hasVibrator()) return;
+                          int len = Math.max(1, Math.min(ms, 400));
+                          int power = v.hasAmplitudeControl() ? Math.max(1, Math.min(amp, 255)) : VibrationEffect.DEFAULT_AMPLITUDE;
+                          v.vibrate(VibrationEffect.createOneShot(len, power));
+                      } catch (Throwable ignored) {
+                      }
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  web.onResume();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  web.evaluateJavascript("window.onAndroidBack ? window.onAndroidBack() : false", handled -> {
+                      if (!"true".equals(handled)) finish();
+                  });
+              }
+          }
+          EOF
+
+          cat > $src/res/values/colors.xml <<'EOF'
+          <resources>
+              <color name="bg">#171A36</color>
+          </resources>
+          EOF
+
+          cat > $src/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+                  <item name="android:windowBackground">@color/bg</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > $src/res/mipmap-anydpi-v26/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/bg" />
+              <foreground android:drawable="@drawable/ic_fg" />
+          </adaptive-icon>
+          EOF
+
+          # иконка приложения: логотип студии Xleb (котик-буханка)
+          base64 -d > $src/res/drawable-nodpi/ic_fg.webp <<'EOF'
+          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
+          nAYaH1ueAAAAAAAAAAAAAAAA
+          EOF
+
+      - name: Подготовить ключ подписи из Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          # ключ хранится только в GitHub Secrets, в репозитории его нет
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Не найдены секреты KEYSTORE_BASE64 и KEYSTORE_PASSWORD. Добавь их: Settings -> Secrets and variables -> Actions -> New repository secret."
+            exit 1
+          fi
+          # при вставке с телефона легко прихватить пробел, перенос строки или кавычку — лишнее убираем
+          clean=$(printf '%s' "$KEYSTORE_BASE64" | tr -cd 'A-Za-z0-9+/=')
+          pass=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d ' \r\n')
+          echo "KEYSTORE_BASE64: получено ${#KEYSTORE_BASE64} символов, после очистки ${#clean} (должно быть 3400)"
+          echo "KEYSTORE_PASSWORD: ${#pass} символов (должно быть 28)"
+          if ! printf '%s' "$clean" | base64 -d > android/key.p12 2>/dev/null; then
+            echo "::error::KEYSTORE_BASE64 вставлен неправильно, его не удалось расшифровать. Скопируй блок 2 из файла xleb-secrets.txt целиком, одной строкой."
+            exit 1
+          fi
+          if ! keytool -list -keystore android/key.p12 -storetype PKCS12 -storepass "$pass" -alias xleb > /dev/null 2>&1; then
+            echo "::error::Ключ не открылся. Проверь секреты: KEYSTORE_PASSWORD (блок 1) и KEYSTORE_BASE64 (блок 2 целиком)."
+            exit 1
+          fi
+          echo "::add-mask::$pass"
+          echo "KEYSTORE_PASSWORD=$pass" >> "$GITHUB_ENV"
+
+      - name: Собрать APK
+        run: |
+          export VERSION_CODE=$(( $(date +%s) / 60 ))
+          export VERSION_NAME="1.${{ github.run_number }}"
+          curl -fsSL --retry 3 -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.9/bin/gradle -p android assembleDebug --no-daemon
+          cp android/app/build/outputs/apk/debug/app-debug.apk ubivalki.apk
+
+      - name: Выложить APK в Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" ubivalki.apk --target "$GITHUB_SHA" \
+            --title "Сборка ${{ github.run_number }}" \
+            --notes "Скачай ubivalki.apk ниже и установи на телефон." \
+            || gh release upload "$TAG" ubivalki.apk --clobber
