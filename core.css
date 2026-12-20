@@ -1,0 +1,56 @@
+/* core.css — общий вид меню и всех игр: цвета, шапка, кнопки, окна. Подключается в каждой странице. */
+:root { --bg:#151833; --panel:#232955; --line:#3b438a; --text:#eef0ff; --muted:#9aa2d6; --accent:#ffcf5c; --green:#5ce39a; }
+* { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+html, body { width:100%; height:100%; overflow:hidden; color:var(--text); font-family:system-ui, sans-serif; touch-action:none; overscroll-behavior:none; }
+body { background:var(--bg) radial-gradient(120% 70% at 50% 0%, #2a3170 0%, #151833 65%, #0f1126 100%); }
+button { font:inherit; color:inherit; border:0; background:none; touch-action:manipulation; }
+svg { display:block; flex:none; }
+.screen { position:fixed; inset:0; display:flex; flex-direction:column; animation:enter .28s ease both; }
+.hidden { display:none !important; }
+@keyframes enter { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+@keyframes pop { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:scale(1); } }
+@keyframes breathe { 50% { transform:scale(1.07); } }
+@keyframes fade { from { opacity:0; } }
+
+/* шапка игры */
+header { display:flex; justify-content:space-between; align-items:center; padding:10px 14px 4px; }
+.back { display:flex; align-items:center; gap:4px; padding:9px 16px 9px 8px; border-radius:14px; background:var(--panel); font-weight:700; }
+.back:active { filter:brightness(1.3); }
+.left { display:flex; align-items:center; gap:8px; }
+.gear { display:flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:14px; background:var(--panel); color:var(--muted); }
+.gear:active { filter:brightness(1.3); }
+.label { display:block; color:var(--muted); font-size:12px; }
+.total { display:flex; flex-direction:column; align-items:flex-end; }
+.total .value { display:flex; align-items:center; gap:6px; color:var(--accent); }
+.total b { display:inline-block; font-size:25px; font-weight:900; transform-origin:right center; }
+.stats { display:grid; grid-template-columns:1fr auto 1fr; align-items:end; padding:4px 16px 8px; }
+.stats b { font-size:20px; }
+.stats .mid { text-align:center; padding:0 6px; }
+.stats .mid b { display:inline-block; color:#8fd8ff; }
+.stats .right { text-align:right; }
+.badge { display:inline-block; margin-left:6px; padding:1px 6px; border-radius:8px; font-size:13px; font-weight:800; vertical-align:2px; }
+#wrap { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; }
+#board { display:block; border-radius:12px; box-shadow:0 0 0 2px var(--line), 0 0 28px rgba(90,110,255,.25); }
+
+/* окна: конец игры, пауза, настройки */
+.overlay { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(8,9,24,.74); animation:fade .35s both; }
+.dialog { width:100%; max-width:320px; padding:22px; border-radius:24px; text-align:center; background:var(--panel);
+  box-shadow:0 20px 50px rgba(0,0,0,.5); animation:pop .5s cubic-bezier(.2,1.5,.4,1) both; }
+.dialog h2 { margin-bottom:12px; }
+.record { margin-bottom:10px; color:var(--accent); font-weight:800; animation:breathe .9s ease-in-out infinite; }
+.row { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); }
+.row span { color:var(--muted); }
+.primary, .secondary { width:100%; padding:14px; margin-top:14px; border-radius:14px; font-weight:800; }
+.primary { background:linear-gradient(#ffdc7a,#f7b52e); color:#2b1d00; }
+.secondary { margin-top:8px; background:#353d85; }
+.opt { display:flex; align-items:center; justify-content:space-between; gap:14px; width:100%; padding:14px 0; border-bottom:1px solid var(--line); text-align:left; }
+.opt b { display:block; font-size:17px; }
+.opt small { display:block; margin-top:3px; color:var(--muted); font-size:12.5px; line-height:1.3; }
+.toggle { position:relative; flex:none; width:54px; height:32px; border-radius:16px; background:#3b438a; transition:background .2s; }
+.toggle::after { content:''; position:absolute; top:3px; left:3px; width:26px; height:26px; border-radius:50%; background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.35); transition:transform .22s cubic-bezier(.3,1.6,.5,1); }
+.opt[aria-checked="true"] .toggle { background:var(--green); }
+.opt[aria-checked="true"] .toggle::after { transform:translateX(22px); }
+.note { margin-top:12px; color:var(--muted); font-size:12px; line-height:1.35; word-break:break-word; }
+.toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); max-width:86%; padding:10px 16px; border-radius:14px; background:rgba(20,24,58,.97);
+  box-shadow:0 8px 24px rgba(0,0,0,.45), inset 0 0 0 1px var(--line); font-size:14px; text-align:center; animation:fade .25s both; pointer-events:none; }
