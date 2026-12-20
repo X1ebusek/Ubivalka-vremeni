@@ -19,16 +19,50 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Проверить, что игра на месте
+      - name: Проверить, что все файлы игры на месте
         run: |
-          test -f index.html || { echo "::error::В корне репозитория нет файла index.html"; exit 1; }
+          test -f index.html || { echo "::error::В корне репозитория нет файла index.html (меню игр). Загрузи его в корень, рядом с остальными файлами."; exit 1; }
+          python3 -I - <<'PY'
+          import glob, os, re, sys
+          pages = sorted(glob.glob('*.html'))
+          missing = {}
+          for path in pages + sorted(glob.glob('*.js')):
+              text = open(path, encoding='utf-8').read()
+              refs = []
+              if path.endswith('.html'):
+                  refs += re.findall(r"""<script[^>]*\ssrc=["']([^"']+)["']""", text)
+                  refs += re.findall(r"""<link[^>]*\shref=["']([^"']+)["']""", text)
+              refs += re.findall(r"""\bgo\(\s*["']([^"']+)["']""", text)
+              for ref in refs:
+                  name = ref.split('?')[0].split('#')[0]
+                  if not name or ':' in name or name.startswith('//'):
+                      continue
+                  if not os.path.isfile(name):
+                      missing.setdefault(name, [])
+                      if path not in missing[name]:
+                          missing[name].append(path)
+          for name in sorted(missing):
+              print('::error::Не хватает файла %s (он нужен: %s). Загрузи %s в корень репозитория, рядом с index.html, и запусти сборку снова.' % (name, ', '.join(missing[name]), name))
+          if missing:
+              sys.exit(1)
+          print('Страницы: ' + ', '.join(pages))
+          print('Все подключённые файлы найдены')
+          PY
 
       - name: Создать Android-проект
         run: |
           src=android/app/src/main
           pkg=$src/java/com/timekillers/games
           mkdir -p $pkg $src/assets $src/res/drawable $src/res/values $src/res/mipmap-anydpi-v26
-          cp index.html $src/assets/index.html
+          # в приложение идут все страницы, скрипты и стили из корня (и папки с картинками/звуками, если они есть)
+          for f in *.html *.js *.css *.json *.png *.jpg *.jpeg *.webp *.svg *.gif *.mp3 *.ogg *.wav *.woff *.woff2 *.ttf; do
+            if [ -f "$f" ]; then cp "$f" "$src/assets/"; fi
+          done
+          for d in img images sounds audio fonts data lib; do
+            if [ -d "$d" ]; then cp -r "$d" "$src/assets/"; fi
+          done
+          echo "В приложение попадут файлы:"
+          ls -1 "$src/assets"
 
           cat > android/settings.gradle <<'EOF'
           pluginManagement {
@@ -121,6 +155,7 @@ jobs:
           import android.webkit.JavascriptInterface;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
+          import android.webkit.WebViewClient;
 
           public class MainActivity extends Activity {
               private WebView web;
@@ -140,6 +175,7 @@ jobs:
                   settings.setTextZoom(100);
                   settings.setMediaPlaybackRequiresUserGesture(false);   // звук не должен ждать касания после возвращения в приложение
 
+                  web.setWebViewClient(new WebViewClient());   // переходы между страницами (меню, игры) открываются внутри приложения
                   web.addJavascriptInterface(new Store(), "AndroidStore");
                   setContentView(web);
                   web.loadUrl("file:///android_asset/index.html");
@@ -155,6 +191,17 @@ jobs:
                   @JavascriptInterface
                   public void save(String key, String value) {
                       getPreferences(MODE_PRIVATE).edit().putString(key, value).apply();
+                  }
+
+                  // номер сборки (меню показывает его внизу)
+                  @JavascriptInterface
+                  public String version() {
+                      try {
+                          String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                          return v == null ? "" : v;
+                      } catch (Throwable e) {
+                          return "";
+                      }
                   }
 
                   // слабая вибрация: ms — длина, amp — сила 1…255 (игра вызывает это при хороших выстрелах)
