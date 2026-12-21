@@ -989,7 +989,7 @@ PATTERNS.fortress = {
         else if (edge <= 2) pic.set(x, y, col);
         else if (k === rings - 1) pic.set(x, y, pal.id(hsl(hue + (k + 1) * step, .85, .62)));
       }
-      const w = R.int(6, 8), side = gapSide[k];
+      const w = Math.max(4, R.int(6, 8) - (level >= 6 ? 1 : 0) - (level >= 10 ? 1 : 0)), side = gapSide[k];
       if (side === 'b' || side === 't') {
         const gx = R.int(ax + 3, bx - w - 3), gy = side === 'b' ? by : ay;
         for (let x = gx; x < gx + w; x++) pic.set(x, gy, col);
@@ -1061,6 +1061,61 @@ PATTERNS.bubbles = {
   }
 };
 
+PATTERNS.snake = {
+  title: 'Змейка',
+  // Как на примере из игры: плотное поле в серой рамке, снизу один узкий вход, а от него к полю ведёт извилистый коридор с кубиками.
+  // Шарик пробивается по коридору, попадает в поле и остаётся там: обратная дорога узкая и длинная
+  make(R, pal, level, meta) {
+    const pic = new Pic();
+    const hue0 = R.int(0, 359), cw = level <= 5 ? 4 : 3, lanes = level >= 5 && R.chance(.5) ? 3 : 2;
+    const ft = R.int(6, 11), fb = ROWS - 1;                              // верхний и нижний ряд рамки
+    for (let y = ft; y <= fb; y++) for (let x = 0; x < COLS; x++) if (x === 0 || x === COLS - 1 || y === ft || y === fb) pic.set(x, y, GRAY);
+    // поле: сплошное одноцветное (как на примере) или с плавной сменой цвета
+    const style = R.pick(['uniform', 'bands', 'diag', 'rings']), step = R.pick([14, 22, 34]);
+    const fieldColor = (x, y) => {
+      if (style === 'uniform') return pal.id(hsl(hue0, .8, .5));
+      if (style === 'bands') return pal.id(hsl(hue0 + Math.floor((y - ft) / 3) * step, .85, .55));
+      if (style === 'diag') return pal.id(hsl(hue0 + (x + y) * step / 4, .85, .55));
+      return pal.id(hsl(hue0 + Math.floor(Math.hypot(x - 23.5, y - 20) / 2.5) * step, .85, .55));
+    };
+    for (let y = ft + 1; y < fb; y++) for (let x = 1; x < COLS - 1; x++) pic.set(x, y, fieldColor(x, y));
+    // коробка с коридорами прижата к низу; коридор шириной cw, между ветками серая стенка в одну клетку
+    const sw = R.int(26, 36), sx0 = R.chance(.5) ? 0 : R.int(3, COLS - sw - 3), sx1 = sx0 + sw - 1;
+    const laneTop = k => fb - cw * (k + 1) - k;                          // верхний ряд ветки k (0 — нижняя)
+    const sy0 = laneTop(lanes - 1) - 1;                                  // потолок коробки
+    for (let y = sy0; y < fb; y++) for (let x = sx0; x <= sx1; x++) pic.set(x, y, GRAY);
+    const ltr = k => k % 2 === 0;                                        // нижняя ветка идёт слева направо, следующая — обратно
+    const laneColor = t => pal.id(hsl(hue0 + 160 + t * 100, .9, .56));   // коридор окрашен по ходу пути: видно, куда он ведёт
+    for (let k = 0; k < lanes; k++) {
+      const top = laneTop(k);
+      for (let y = top; y < top + cw; y++) for (let x = sx0 + 1; x < sx1; x++) {
+        const p = (x - sx0 - 1) / Math.max(1, sw - 3);
+        pic.set(x, y, laneColor((k + (ltr(k) ? p : 1 - p)) / lanes));
+      }
+    }
+    const endX = (k) => ltr(k) ? [sx1 - cw, sx1 - 1] : [sx0 + 1, sx0 + cw];   // где ветка k заканчивается
+    for (let k = 0; k < lanes - 1; k++) {                                // переходы между ветками — в стенке над веткой k, на её конце
+      const [a, b] = endX(k), wy = laneTop(k) - 1;
+      for (let x = a; x <= b; x++) pic.set(x, wy, laneColor((k + 1) / lanes));
+    }
+    {                                                                    // выход из верхней ветки в поле
+      const [a, b] = endX(lanes - 1);
+      for (let x = a; x <= b; x++) pic.set(x, sy0, laneColor(1));
+    }
+    // вход: узкий проём в нижней стенке рамки под началом нижней ветки
+    const gw = Math.min(gateWidth(R, level), sw - 8), gx = sx0 + 2 + R.int(0, 2);
+    for (let x = gx; x < gx + gw; x++) pic.set(x, fb, 0);
+    const flip = R.chance(.5);
+    if (flip) pic.flipX();
+    if (meta) {
+      const g = flip ? { x0: COLS - 1 - (gx + gw - 1), x1: COLS - 1 - gx, y: fb, t: 1 } : { x0: gx, x1: gx + gw - 1, y: fb, t: 1 };
+      meta.gates.push(g);
+      meta.vaults.push({ kind: 'box', x0: 0, y0: ft, x1: COLS - 1, y1: fb, hint: true, doors: [{ x0: g.x0, x1: g.x1, y0: fb, y1: fb }] });
+    }
+    return { pic, accent: hsl(hue0 + 160, .85, .56), noOverlay: true };
+  }
+};
+
 /* ============================================================
    Каталог: что и с какого уровня выпадает
    ============================================================ */
@@ -1087,32 +1142,135 @@ add('fractal', 4, 2, PATTERNS.fractal, 'pattern');
 add('islands', 4, 2, PATTERNS.islands, 'pattern');
 add('fortress', 4, 3, PATTERNS.fortress, 'pattern');
 add('maze', 5, 3, PATTERNS.maze, 'pattern');
+add('snake', 3, 4, PATTERNS.snake, 'pattern');
 
 /* ============================================================
    Серые кубики поверх рисунка
    ============================================================ */
-function overlayFrame(pic, R) {
-  const bb = pic.bbox(isColor);
+// настройки для проверок (в игре не трогаются): plan — принудительный набор наложений, gateW — ширина входа
+const TUNE = { plan: null, gateW: 0 };
+
+// ширина узкого входа: чем дальше уровень, тем уже (минимум 3 клетки — шарик в 1,25 клетки, меньше уже почти не попасть)
+function gateWidth(R, level) {
+  if (TUNE.gateW) return TUNE.gateW;
+  if (level <= 1) return R.int(7, 9);
+  if (level <= 3) return R.int(5, 7);
+  if (level <= 6) return R.int(4, 6);
+  if (level <= 10) return R.int(4, 5);
+  return R.int(3, 5);
+}
+
+// «Коробка»: серая рамка вокруг всего рисунка с одним узким входом снизу (иногда с двумя).
+// Шарик, залетев внутрь, остаётся там и ломает кубики, пока не выйдет через тот же узкий вход
+function overlayFrame(pic, R, level, pal, meta) {
+  const bb = pic.bbox(v => v !== 0);
   if (!bb) return;
   const pad = R.int(0, 1);
-  const x0 = Math.max(1, bb.x0 - pad), y0 = Math.max(0, bb.y0 - pad), x1 = Math.min(COLS - 2, bb.x1 + pad), y1 = Math.min(ROWS - 1, bb.y1 + pad);
+  const x0 = Math.max(0, bb.x0 - pad), y0 = Math.max(0, bb.y0 - pad), x1 = Math.min(COLS - 1, bb.x1 + pad), y1 = Math.min(ROWS - 1, bb.y1 + pad);
   if (x1 - x0 < 14 || y1 - y0 < 10) return;
-  const t = R.pick([1, 1, 2]);
-  const mask = new Uint8Array(COLS * ROWS);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (Math.min(x - x0, x1 - x, y - y0, y1 - y) < t) mask[y * COLS + x] = 1;
-  // проёмы: обязательно один снизу, и ещё один-два на других сторонах
-  const sides = ['b', ...R.shuffle(['t', 'l', 'r']).slice(0, R.int(1, 2))];
-  for (const side of sides) {
-    const w = R.int(6, 9);
-    if (side === 'b' || side === 't') {
-      const gx = R.int(x0 + 3, Math.max(x0 + 3, x1 - w - 3));
-      for (let x = gx; x < gx + w; x++) for (let k = 0; k < t; k++) mask[(side === 'b' ? y1 - k : y0 + k) * COLS + x] = 0;
-    } else {
-      const gy = R.int(y0 + 3, Math.max(y0 + 3, y1 - w - 3));
-      for (let y = gy; y < gy + w; y++) for (let k = 0; k < t; k++) mask[y * COLS + (side === 'r' ? x1 - k : x0 + k)] = 0;
-    }
+  const t = R.chance(.3) ? 2 : 1;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (Math.min(x - x0, x1 - x, y - y0, y1 - y) < t) pic.set(x, y, GRAY);
+  const w = gateWidth(R, level), gates = [];
+  const carve = gx => {
+    for (let x = gx; x < gx + w; x++) for (let k = 0; k < t; k++) pic.set(x, y1 - k, 0);
+    gates.push({ x0: gx, x1: gx + w - 1, y: y1, t });
+  };
+  const gx = R.int(x0 + 3, Math.max(x0 + 3, x1 - w - 2));
+  carve(gx);
+  if (level >= 3 && R.chance(.25)) {                                   // второй вход подальше от первого
+    const spots = [];
+    for (let x = x0 + 3; x <= x1 - w - 2; x++) if (Math.abs(x - gx) >= w + 7) spots.push(x);
+    if (spots.length) carve(R.pick(spots));
   }
-  for (let i = 0; i < mask.length; i++) if (mask[i]) pic.a[i] = GRAY;
+  if (meta) {
+    for (const g of gates) meta.gates.push(g);
+    meta.vaults.push({ kind: 'box', x0, y0, x1, y1, hint: true, doors: gates.map(g => ({ x0: g.x0, x1: g.x1, y0: g.y - g.t + 1, y1: g.y })) });
+  }
+}
+
+// самый частый цвет среди цветных клеток прямоугольника
+function dominantColor(pic, x0, y0, x1, y1) {
+  const cnt = {};
+  let best = 0, bestN = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const v = pic.get(x, y);
+    if (!isColor(v)) continue;
+    const n = (cnt[v] || 0) + 1;
+    cnt[v] = n;
+    if (n > bestN) { bestN = n; best = v; }
+  }
+  return best;
+}
+
+// «Комнаты»: серые короба прямо в рисунке, внутри кубики, один узкий проём. Шарик пробивается к проёму, влетает и долго бьётся внутри
+function overlayRooms(pic, R, level, pal, meta) {
+  const bb = pic.bbox(isColor);
+  if (!bb || bb.x1 - bb.x0 < 16 || bb.y1 - bb.y0 < 10) return;
+  const want = level <= 2 ? 1 : level <= 5 ? R.int(1, 2) : R.int(2, 3);
+  const taken = new Uint8Array(COLS * ROWS);
+  const isTaken = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS && taken[y * COLS + x] === 1;
+  if (meta) for (const v of meta.vaults) for (const d of v.doors) {      // перед входом в короб комнат не строим
+    for (let y = d.y0 - 8; y <= d.y1 + 8; y++) for (let x = d.x0 - 3; x <= d.x1 + 3; x++) if (x >= 0 && y >= 0 && x < COLS && y < ROWS) taken[y * COLS + x] = 1;
+  }
+  let placed = 0;
+  for (let tries = 0; tries < 90 && placed < want; tries++) {
+    const w = R.int(11, 20), h = R.int(7, 12);
+    if (bb.x1 - bb.x0 + 1 < w || bb.y1 - bb.y0 + 1 < h) continue;
+    const x = R.int(bb.x0, bb.x1 - w + 1), y = R.int(bb.y0, bb.y1 - h + 1);
+    let clash = false;                                                 // вокруг не должно быть чужих серых кубиков и других комнат
+    for (let yy = y - 1; yy <= y + h && !clash; yy++) for (let xx = x - 1; xx <= x + w; xx++) if (pic.get(xx, yy) === GRAY || isTaken(xx, yy)) { clash = true; break; }
+    if (clash) continue;
+    let colored = 0;                                                   // внутри должно быть в основном закрашено
+    for (let yy = y + 1; yy < y + h - 1; yy++) for (let xx = x + 1; xx < x + w - 1; xx++) if (isColor(pic.get(xx, yy))) colored++;
+    if (colored < (w - 2) * (h - 2) * .6) continue;
+    // проём: чаще снизу, но бывает и сбоку или сверху (шарик пробьёт дорогу к нему сквозь рисунок)
+    let gw = clamp(gateWidth(R, level) - 1, 3, 5), gate = null;
+    for (const side of R.shuffle(['b', 'b', 'l', 'r', 't'])) {
+      const horiz = side === 'b' || side === 't', span = horiz ? w : h, g = Math.min(gw, span - 4);
+      if (g < 3) continue;
+      const g0 = R.int(2, span - 2 - g);
+      let ok = true;                                                   // за проёмом на две клетки не должно быть серого
+      for (let k = 0; k < g && ok; k++) for (let d = 1; d <= 2; d++) {
+        const px = horiz ? x + g0 + k : (side === 'l' ? x - d : x + w - 1 + d), py = horiz ? (side === 't' ? y - d : y + h - 1 + d) : y + g0 + k;
+        if (pic.get(px, py) === GRAY) { ok = false; break; }
+      }
+      if (ok) { gate = { side, g0, g, horiz }; break; }
+    }
+    if (!gate) continue;
+    const backup = pic.a.slice();
+    const dom = dominantColor(pic, x + 1, y + 1, x + w - 2, y + h - 2);
+    if (!dom) continue;
+    for (let yy = y + 1; yy < y + h - 1; yy++) {                       // пустые клетки внутри заполняем ближайшим по ряду цветом: градиент рисунка продолжается
+      for (let xx = x + 1; xx < x + w - 1; xx++) {
+        if (isColor(pic.get(xx, yy))) continue;
+        let c = dom;
+        for (let d = 1; d < w; d++) {
+          const a = pic.get(xx - d, yy), b = pic.get(xx + d, yy);
+          if (isColor(a) && xx - d > x) { c = a; break; }
+          if (isColor(b) && xx + d < x + w - 1) { c = b; break; }
+        }
+        pic.set(xx, yy, c);
+      }
+    }
+    for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) if (xx === x || xx === x + w - 1 || yy === y || yy === y + h - 1) pic.set(xx, yy, GRAY);
+    for (let k = 0; k < gate.g; k++) {
+      if (gate.horiz) pic.set(x + gate.g0 + k, gate.side === 't' ? y : y + h - 1, 0);
+      else pic.set(gate.side === 'l' ? x : x + w - 1, y + gate.g0 + k, 0);
+    }
+    const mask = reachableMask(pic);                                   // комната должна быть доступна шарику через проём
+    let inside = 0, reach = 0;
+    for (let yy = y + 1; yy < y + h - 1; yy++) for (let xx = x + 1; xx < x + w - 1; xx++) { inside++; if (mask[yy * COLS + xx]) reach++; }
+    if (reach < inside * .9) { pic.a.set(backup); continue; }
+    for (let yy = y - 2; yy < y + h + 2; yy++) for (let xx = x - 2; xx < x + w + 2; xx++) if (xx >= 0 && yy >= 0 && xx < COLS && yy < ROWS) taken[yy * COLS + xx] = 1;
+    if (meta) {
+      meta.rooms.push({ x0: x, y0: y, x1: x + w - 1, y1: y + h - 1, side: gate.side, width: gate.g });
+      const door = gate.horiz
+        ? { x0: x + gate.g0, x1: x + gate.g0 + gate.g - 1, y0: gate.side === 't' ? y : y + h - 1, y1: gate.side === 't' ? y : y + h - 1 }
+        : { x0: gate.side === 'l' ? x : x + w - 1, x1: gate.side === 'l' ? x : x + w - 1, y0: y + gate.g0, y1: y + gate.g0 + gate.g - 1 };
+      meta.vaults.push({ kind: 'room', x0: x, y0: y, x1: x + w - 1, y1: y + h - 1, hint: false, doors: [door] });
+    }
+    placed++;
+  }
 }
 
 function overlayShelves(pic, R) {
@@ -1193,14 +1351,27 @@ function overlayBumpers(pic, R) {
 }
 
 const OVERLAYS = {
-  frame: overlayFrame, shelves: overlayShelves, pillars: overlayPillars, studs: overlayStuds, diagonals: overlayDiagonals, bumpers: overlayBumpers
+  frame: overlayFrame, rooms: overlayRooms, shelves: overlayShelves, pillars: overlayPillars, studs: overlayStuds, diagonals: overlayDiagonals, bumpers: overlayBumpers
 };
 
+// Что наложить поверх рисунка. Закрытые пространства (короб с узким входом, комнаты) — в большинстве уровней:
+// шарик залетает в них и долго остаётся внутри. Рамка всегда накладывается последней
 function planOverlays(R, level) {
-  if (level <= 1) return [];
-  const p = Math.min(.9, .16 + .08 * level);
+  if (TUNE.plan) return TUNE.plan.slice();
+  if (level <= 1) return R.chance(.5) ? ['frame'] : [];
+  const r = R.f();
+  if (r < .46) {                                                       // короб с узким входом (иногда плюс комнаты или мелочь внутри)
+    const list = [];
+    const withRooms = level >= 3 && R.chance(Math.min(.55, .1 * level));
+    if (!withRooms && level >= 3 && R.chance(.3)) list.push(R.pick(['studs', 'shelves', 'pillars', 'diagonals']));
+    list.push('frame');
+    if (withRooms) list.push('rooms');                                 // комнаты — после рамки: тогда их проёмы никто не закрасит
+    return list;
+  }
+  if (r < .68) return level >= 5 && R.chance(.3) ? ['studs', 'rooms'] : ['rooms'];   // только комнаты в открытом рисунке (шипы — до комнат, чтобы не закрыли проёмы)
+  const p = Math.min(.9, .16 + .08 * level);                           // остальные уровни — как раньше: полки, колонны, шипы…
   if (!R.chance(p)) return [];
-  const pool = ['frame', 'frame', 'shelves', 'pillars', 'studs', 'studs', 'diagonals'];
+  const pool = ['shelves', 'pillars', 'studs', 'studs', 'diagonals'];
   if (level >= 4) pool.push('bumpers');
   const list = [R.pick(pool)];
   if (level >= 4 && R.chance(Math.min(.5, .1 * level - .2))) {
@@ -1210,10 +1381,39 @@ function planOverlays(R, level) {
   return list;
 }
 
+// «Прихожая»: за каждым проёмом несколько пустых рядов. Залетевший шарик успевает уйти вглубь, и ворота захлопываются за ним
+// (если сразу за проёмом плотные кубики, шарик ударился бы и вылетел обратно)
+const VEST_DEPTH = 3;
+function carveVestibules(pic, meta) {
+  const D = VEST_DEPTH;
+  for (const v of meta.vaults) {
+    for (const d of v.doors) {
+      const horiz = d.x1 - d.x0 >= d.y1 - d.y0;
+      let x0, x1, y0, y1;
+      if (horiz) {
+        const top = (d.y0 + d.y1) / 2 < (v.y0 + v.y1) / 2;
+        x0 = Math.max(v.x0 + 1, d.x0 - 1); x1 = Math.min(v.x1 - 1, d.x1 + 1);
+        if (top) { y0 = d.y1 + 1; y1 = d.y1 + D; } else { y0 = d.y0 - D; y1 = d.y0 - 1; }
+        y0 = Math.max(y0, v.y0 + 1); y1 = Math.min(y1, v.y1 - 1);
+      } else {
+        const left = (d.x0 + d.x1) / 2 < (v.x0 + v.x1) / 2;
+        y0 = Math.max(v.y0 + 1, d.y0 - 1); y1 = Math.min(v.y1 - 1, d.y1 + 1);
+        if (left) { x0 = d.x1 + 1; x1 = d.x1 + D; } else { x0 = d.x0 - D; x1 = d.x0 - 1; }
+        x0 = Math.max(x0, v.x0 + 1); x1 = Math.min(x1, v.x1 - 1);
+      }
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (isColor(pic.get(x, y))) pic.set(x, y, 0);
+      // серые «шипы» и обломки рисунка прямо за проёмом тоже убираем (стены самих коробок не трогаем)
+      const onWall = (x, y) => meta.vaults.some(w => w !== v && x >= w.x0 && x <= w.x1 && y >= w.y0 && y <= w.y1 && (x === w.x0 || x === w.x1 || y === w.y0 || y === w.y1));
+      const cx0 = horiz ? d.x0 : x0, cx1 = horiz ? d.x1 : x1, cy0 = horiz ? y0 : d.y0, cy1 = horiz ? y1 : d.y1;
+      for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) if (pic.get(x, y) === GRAY && !onWall(x, y)) pic.set(x, y, 0);
+    }
+  }
+}
+
 /* ============================================================
    Проверка проходимости: шарик (≈ 1,1 клетки) должен добраться до каждого цветного кубика
    ============================================================ */
-// ищем, куда можно протиснуться квадратом 2×2 клетки, не задевая серые; цветные считаем проходимыми (их разобьют)
+// ищем, куда можно протиснуться квадратом 2×2 клетки, не задевая серые; цветные считаем проходимыми (их разобьют). Идём от нижнего края: оттуда прилетает шарик
 function reachableMask(pic) {
   const W = COLS, H = ROWS + 5, off = 2;
   const pass = new Uint8Array(W * H);
@@ -1224,7 +1424,7 @@ function reachableMask(pic) {
   const ok = (i, j) => i >= 0 && j >= 0 && i < W - 1 && j < H - 1 && pass[j * W + i] && pass[j * W + i + 1] && pass[(j + 1) * W + i] && pass[(j + 1) * W + i + 1];
   const seen = new Uint8Array(W * H), queue = [];
   const push = (i, j) => { if (ok(i, j) && !seen[j * W + i]) { seen[j * W + i] = 1; queue.push(i, j); } };
-  for (let i = 0; i < W - 1; i++) { push(i, 0); push(i, H - 2); }
+  for (let i = 0; i < W - 1; i++) push(i, H - 2);                      // шарик прилетает только снизу: сверху в закрытые места не попасть
   for (let q = 0; q < queue.length; q += 2) {
     const i = queue[q], j = queue[q + 1];
     push(i + 1, j); push(i - 1, j); push(i, j + 1); push(i, j - 1);
@@ -1269,17 +1469,25 @@ function makeLevel(level, seed, avoid, forceId) {
   for (let attempt = 0; attempt < 10; attempt++) {
     const entry = forceId ? CATALOG.find(e => e.id === forceId) : pickEntry(R, level, avoid);
     const pal = makePalette();
-    const out = entry.def.make(R, pal, level);
+    const meta = { gates: [], rooms: [], vaults: [] };                  // закрытые места: входы, комнаты, «сейфы» (за шариком ворота закрываются)
+    const out = entry.def.make(R, pal, level, meta);
     const pic = out.pic;
+    if (out.gates) for (const g of out.gates) meta.gates.push(g);
     if (!entry.noFlip && !out.noOverlay && R.chance(.5)) pic.flipX();
     const used = [];
-    if (!out.noOverlay) for (const name of planOverlays(R, level)) { OVERLAYS[name](pic, R, level); used.push(name); }
-    if (out.noOverlay && level >= 2 && entry.id !== 'maze' && R.chance(.4)) { overlayStuds(pic, R, level); used.push('studs'); }
+    if (!out.noOverlay) {
+      let plan = planOverlays(R, level);
+      for (const name of plan) { OVERLAYS[name](pic, R, level, pal, meta); used.push(name); }
+      if (plan.includes('rooms') && !plan.includes('frame') && !meta.rooms.length) { overlayFrame(pic, R, level, pal, meta); used.push('frame'); }   // комнаты не поместились — тогда хотя бы короб
+    }
+    if (out.noOverlay && level >= 2 && entry.id !== 'maze' && entry.id !== 'snake' && R.chance(.4)) { overlayStuds(pic, R, level); used.push('studs'); }
+    carveVestibules(pic, meta);
     const orphans = repair(pic);
     const count = pic.count(isColor);
     last = {
       cells: pic.a, palette: pal.list, count, gray: pic.count(v => v === GRAY), title: out.title || entry.def.title, accent: out.accent,
-      kind: entry.id, group: entry.kind, overlays: used, seed, level, orphans, attempts: attempt + 1
+      kind: entry.id, group: entry.kind, overlays: used, seed, level, orphans, attempts: attempt + 1,
+      gates: meta.gates, rooms: meta.rooms, vaults: meta.vaults
     };
     if (count >= MIN_COUNT && count <= MAX_COUNT) return last;
     if (forceId) return last;
@@ -1287,7 +1495,7 @@ function makeLevel(level, seed, avoid, forceId) {
   return last;
 }
 
-const api = { COLS, ROWS, GRAY, makeLevel, CATALOG, reachableMask, hsl, makeRng, Pic };
+const api = { COLS, ROWS, GRAY, makeLevel, CATALOG, reachableMask, hsl, makeRng, Pic, TUNE };
 root.BreakLevels = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 

@@ -125,6 +125,8 @@ function readSave(key) {
   } catch (e) { return null; }
 }
 const toInt = (v, def) => Math.floor(num(v, def, 0, 1e15));
+// 1 уровень, 2 уровня, 5 уровней
+const levelsWord = n => { const a = n % 100, b = n % 10; return a > 10 && a < 15 ? 'уровней' : b === 1 ? 'уровень' : b > 1 && b < 5 ? 'уровня' : 'уровней'; };
 
 function renderMenu() {
   const blast = readSave('brickblast') || {};
@@ -135,8 +137,10 @@ function renderMenu() {
 
   const brk = readSave('brickbreak') || {};
   const kg = brk.game && typeof brk.game === 'object' ? brk.game : null;
-  setText('breakNow', kg ? `Уровень ${toInt(kg.level, 1)} · ${fmt(toInt(kg.score, 0))}` : 'Новая игра');
-  setText('breakBest', 'Рекорд: ' + fmt(toInt(brk.best, 0)));
+  // рекорд Brick Break — сколько уровней пройдено за одну игру (в старых сохранениях: самый далёкий уровень минус один)
+  const rec = brk.v === 2 ? toInt(brk.record, 0) : Math.max(0, toInt(brk.bestLevel, 0) - 1);
+  setText('breakNow', kg ? `Уровень ${toInt(kg.level, 1)}` : 'Новая игра');
+  setText('breakBest', rec > 0 ? `Рекорд: ${fmt(rec)} ${levelsWord(rec)}` : 'Рекорд: пока нет');
   setText('breakGo', kg ? 'Дальше' : 'Играть');
 }
 
