@@ -99,7 +99,7 @@ const PLAT_BASE = 72;                    // ширина платформы на
 const PLAT_MIN = 54;                     // самая узкая платформа (с ростом уровня сужается)
 const PLAT_FROM_BOTTOM = 64;             // высота платформы над нижним краем
 const WALL_H = 3.5;                      // толщина нижней стены
-const MAX_BALLS = 250;                   // потолок шариков на поле (пять утроений подряд — 243)
+const MAX_BALLS = 2187;                  // потолок шариков на поле: семь утроений подряд (3^7)
 
 const SPEED0 = 380, SPEED_GROWTH = 10, SPEED_MAX = 560;       // скорость шарика: растёт с уровнем
 const MIN_VY = .22;                      // шарик не летит почти горизонтально: вертикальная часть скорости не меньше этой доли
@@ -112,19 +112,8 @@ const DRAG_GAIN = 1.15;                  // платформа едет чуть
 const KEY_SPEED = 420;                   // стрелки на клавиатуре (для проверки на компьютере)
 const STALL_TIME = 7;                    // шарик давно ничего не разбил — слегка подправляем его полёт
 
-// закрытые места (коробки и комнаты с узким проёмом): шарик залетел — ворота захлопнулись, откроются, когда внутри не останется кубиков
-const SEAL_DOORS = true;                 // false — ворота всегда открыты (шарик может вылететь обратно)
-const SEAL_DEPTH = BR + 5;               // шарик должен отлететь от проёма хотя бы на столько, тогда ворота закрываются
-const SEAL_MIN = 20;                     // в закрытом месте меньше стольких кубиков — ворота не запираем
-const SEAL_PATIENCE = 22;                // внутри столько секунд ничего не разбито — ворота открываем (страховка от тупика)
-const ASSIST_IDLE = .6;                  // запертый шарик ничего не разбивал столько секунд — он начинает плавно сворачивать к ближайшим кубикам
-const ASSIST_TURN = 6;                   // …поворачивая не медленнее стольких рад/с (вблизи цели круче, чтобы не кружил вокруг неё)
-const ASSIST_TAIL = 14;                  // осталось не больше стольких кубиков — шарик сворачивает к ним сразу, не дожидаясь паузы
-
 const DROP_CHANCE = .035;                // шанс бонуса из разбитого кубика (при ≥ 25 шариках на поле вдвое реже)
 const PITY = 60;                         // но не реже, чем раз в столько кубиков
-const FUNNEL_R = 46, FUNNEL_TURN = 3.6;  // воронка у открытого проёма: летящий к нему шарик слегка тянется к середине (рад/с), попасть в узкий вход проще
-const TRAP_DROP_MUL = 2.2, TRAP_PITY = 24;   // пока все шарики заперты, бонусы падают чаще: только они и дают играть, а утроение ускоряет разбор
 const START_DROP = [10, 14];             // самый первый бонус уровня («+3 шарика») выпадает после стольких разбитых кубиков: игра сразу набирает ход
 const WEIGHTS = { launch3: .30, triple: .17, wide: .29, wall: .24 };
 const WIDE_TIME = 5, WIDE_STEP = .45, WIDE_MAX = 3;           // «шире»: 5 секунд, каждый бонус +45%, не больше ×3
@@ -175,8 +164,6 @@ const sfx = {
   triple() { if (audio.can('b2', .25)) audio.play('split', .45); },
   wide() { if (audio.can('b1', .25)) audio.play('ding', .45); },
   wallOn() { if (audio.can('b4', .25)) { audio.play('boing', .4, 1.2); audio.play('ding', .3, .8, .08); } },
-  lock() { if (audio.can('lock', .3)) { audio.play('land', .55, .62); audio.play('click', .35, .55, .06); } },
-  unlock() { if (audio.can('unlock', .3)) { audio.play('ding', .4, 1.3); audio.play('click', .25, 1.1, .07); } },
   win() { if (audio.can('win', .5)) audio.play('win', .55); },
   over() { if (audio.can('over', .5)) audio.play('lose', .55); }
 };
@@ -220,7 +207,6 @@ let wideT = [], wallT = 0;               // «шире» (по таймеру н
 let time = 0, revealT = 0, clearT = 0, sinceDrop = 0, starter = 0, capId = 0, paused = false, lowQ = false, restartArm = 0;
 let aim = null, aimId = null, aimX = 0, aimY = 0;   // прицел на старте: aimId — чей палец целится, aim — угол выстрела (null — палец ниже шарика, выстрела не будет)
 let recent = [];                         // последние рисунки: чтобы не повторялись подряд
-let vaults = [], vmask = null, vaultT = 0, trapped = 0;   // закрытые места уровня, в каких из них лежит каждый кубик (битовая маска), сколько шариков заперто
 const bumpAt = {};
 const keys = { left: false, right: false };
 
@@ -417,7 +403,6 @@ function startLevel(level, seed, avoid) {
   tiles = {};
   setPlatColors(lvl.accent);
   buildBlocksLayer();
-  buildVaults();
   banner = { title: 'Уровень ' + level, sub: lvl.title, age: 0, life: 2.1 };
   save.game = { level, seed, prev: game.prev, avoid: game.avoid };
   persist();
@@ -446,7 +431,6 @@ function levelClear() {
   balls = [];
   caps = [];
   wideT = []; wallT = 0;
-  vaults = []; trapped = 0;
   const fresh = done > game.prev;
   banner = { title: 'Уровень ' + done + ' пройден!', sub: fresh ? '★ Новый рекорд: ' + done : 'Рекорд: ' + Math.max(save.record, done), age: 0, life: CLEAR_TIME };
   confetti(90);
@@ -466,7 +450,6 @@ function nextLevel() {
 function gameOver() {
   phase = 'over';
   caps = [];
-  vaults = []; trapped = 0;
   const done = game.level - 1;                                           // пройдено уровней: тот, на котором проиграли, не считается
   const record = done > 0 && done > game.prev;
   save.record = Math.max(save.record, done);
@@ -503,18 +486,14 @@ function killCell(c, r) {
   if (!v || v === GRAY) return;
   cells[i] = 0;
   left--;
-  if (vmask) {
-    const m = vmask[i];
-    if (m) for (let k = 0; k < vaults.length; k++) if (m & (1 << k)) { vaults[k].left--; vaults[k].lastKill = time; }
-  }
   bctx.clearRect(c * cp, r * cp, cp, cp);
   sfx.pop();
   streak++;
   streakT = .45;
   if (ghosts.length < 220) ghosts.push({ c, r, v, age: 0 });
   burst((c + .5) * CELL, (r + .5) * CELL, lvl.palette[v]);
-  if (starter > 0 && --starter === 0) { sinceDrop = 0; dropCap(c, r, trapped > 0 ? 'triple' : 'launch3'); }   // первый бонус: шарики заперты — сразу утроение, иначе три новых шарика
-  else if (++sinceDrop >= (allTrapped() ? TRAP_PITY : PITY) || Math.random() < (balls.length >= 25 ? DROP_CHANCE / 2 : DROP_CHANCE) * (allTrapped() ? TRAP_DROP_MUL : 1)) {
+  if (starter > 0 && --starter === 0) { sinceDrop = 0; dropCap(c, r, 'launch3'); }
+  else if (++sinceDrop >= PITY || Math.random() < (balls.length >= 25 ? DROP_CHANCE / 2 : DROP_CHANCE)) {
     sinceDrop = 0;
     dropCap(c, r);
   }
@@ -639,231 +618,12 @@ function stepBall(b, dt) {
 }
 let wallHit = 0;                         // вспышка стены при ударе
 
-/* ================= Закрытые места с воротами ================= */
-// Коробка или комната с узким проёмом. Как только шарик залетел внутрь и отлетел от проёма, ворота захлопываются.
-// Откроются, когда внутри не останется ни одного цветного кубика (или если внутри совсем ничего не ломается — страховка).
-function buildVaults() {
-  vaults = [];
-  vmask = new Uint16Array(COLS * GR);
-  trapped = 0;
-  vaultT = 0;
-  if (!SEAL_DOORS || !lvl || !lvl.vaults) return;
-  const src = lvl.vaults.slice().sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0));   // сначала самые маленькие: комната раньше коробки, в которой она стоит
-  for (const q of src) {
-    if (vaults.length >= 12) break;
-    const v = {
-      kind: q.kind, hint: !!q.hint,
-      x0: q.x0, x1: q.x1, y0: q.y0 + TOP_ROWS, y1: q.y1 + TOP_ROWS,
-      doors: q.doors.map(d => ({ c0: d.x0, c1: d.x1, r0: d.y0 + TOP_ROWS, r1: d.y1 + TOP_ROWS })),
-      left: 0, sealed: false, spent: false, flash: 0, flashColor: '#ffffff', lastKill: 0,
-      field: null, queue: null, fieldMode: 0, fieldT: -9
-    };
-    v.ux0 = v.x0 * CELL; v.ux1 = (v.x1 + 1) * CELL; v.uy0 = v.y0 * CELL; v.uy1 = (v.y1 + 1) * CELL;
-    for (const d of v.doors) {
-      d.ux0 = d.c0 * CELL; d.ux1 = (d.c1 + 1) * CELL; d.uy0 = d.r0 * CELL; d.uy1 = (d.r1 + 1) * CELL;
-      const horiz = d.c1 - d.c0 >= d.r1 - d.r0;                           // куда «наружу» от этого проёма
-      d.ox = horiz ? 0 : ((d.c0 + d.c1) / 2 < (v.x0 + v.x1) / 2 ? -1 : 1);
-      d.oy = horiz ? ((d.r0 + d.r1) / 2 < (v.y0 + v.y1) / 2 ? -1 : 1) : 0;
-    }
-    for (let r = v.y0; r <= v.y1; r++) for (let c = v.x0; c <= v.x1; c++) { const val = cells[r * COLS + c]; if (val && val !== GRAY) v.left++; }
-    if (v.left < SEAL_MIN) continue;
-    const k = vaults.length;
-    for (let r = v.y0; r <= v.y1; r++) for (let c = v.x0; c <= v.x1; c++) { const val = cells[r * COLS + c]; if (val && val !== GRAY) vmask[r * COLS + c] |= 1 << k; }
-    vaults.push(v);
-  }
-}
-
-const inVault = (v, b) => b.x > v.ux0 && b.x < v.ux1 && b.y > v.uy0 && b.y < v.uy1;
-
-// шарик ещё в проёме (или у самого проёма снаружи): запирать рано
-function nearDoor(v, b) {
-  for (const d of v.doors) {
-    const dx = Math.max(d.ux0 - b.x, 0, b.x - d.ux1), dy = Math.max(d.uy0 - b.y, 0, b.y - d.uy1);
-    if (dx * dx + dy * dy < SEAL_DEPTH * SEAL_DEPTH) return true;
-  }
-  return false;
-}
-
-function doorText(v, text, color) {
-  const d = v.doors[0], x = (d.ux0 + d.ux1) / 2, y = v.hint ? d.uy1 + 16 : (d.uy0 + d.uy1) / 2;
-  texts.push({ text, x: clamp(x, 40, LW - 40), y, color, size: 12, age: 0 });
-}
-
-function sealVault(v) {
-  v.sealed = true;
-  v.lastKill = time;
-  v.fieldT = -9;
-  for (const d of v.doors) {
-    for (let r = d.r0; r <= d.r1; r++) for (let c = d.c0; c <= d.c1; c++) {
-      cells[r * COLS + c] = GRAY;
-      bctx.drawImage(tileFor(GRAY), c * cp, r * cp);
-    }
-    if (rings.length < 40) addRing((d.ux0 + d.ux1) / 2, (d.uy0 + d.uy1) / 2, '#ffe27d', 6, 28, .38);
-  }
-  v.flash = 1;
-  v.flashColor = '#ffffff';
-  doorText(v, 'Заперто!', '#ffe9a8');
-  sfx.lock();
-  haptics.pulse();
-}
-
-function openVault(v, why) {
-  v.sealed = false;
-  if (why === 'patience') v.spent = true;
-  for (const d of v.doors) {
-    for (let r = d.r0; r <= d.r1; r++) for (let c = d.c0; c <= d.c1; c++) {
-      cells[r * COLS + c] = 0;
-      bctx.clearRect(c * cp, r * cp, cp, cp);
-      if (ghosts.length < 220) ghosts.push({ c, r, v: GRAY, age: 0 });
-    }
-    if (rings.length < 40) addRing((d.ux0 + d.ux1) / 2, (d.uy0 + d.uy1) / 2, '#7dffb0', 6, 26, .38);
-  }
-  v.flash = 1;
-  v.flashColor = '#9dffc4';
-  doorText(v, 'Открыто!', '#9dffc4');
-  sfx.unlock();
-}
-
-function updateVaults(dt) {
-  if (!vaults.length || left <= 0) return;
-  for (const v of vaults) if (v.flash > 0) v.flash = Math.max(0, v.flash - dt * 3.2);
-  vaultT += dt;
-  if (vaultT < STEP * 1.5) return;                                       // проверяем ворота через шаг, этого хватает
-  vaultT = 0;
-  for (const v of vaults) {
-    if (v.sealed) {
-      let inside = false;
-      for (let i = 0; i < balls.length && !inside; i++) if (!balls[i].att && inVault(v, balls[i])) inside = true;
-      if (v.left <= 0) openVault(v, 'clear');
-      else if (!inside) openVault(v, 'empty');
-      else if (time - v.lastKill > SEAL_PATIENCE) openVault(v, 'patience');
-    } else if (!v.spent && v.left > 0) {
-      let inside = false, near = false;
-      for (let i = 0; i < balls.length; i++) {
-        const b = balls[i];
-        if (b.att) continue;
-        if (nearDoor(v, b)) { near = true; break; }
-        if (!inside && inVault(v, b)) inside = true;
-      }
-      if (inside && !near) sealVault(v);
-    }
-  }
-  let n = 0;
-  for (let i = 0; i < balls.length; i++) {
-    const b = balls[i];
-    if (b.att) continue;
-    for (let k = 0; k < vaults.length; k++) if (vaults[k].sealed && inVault(vaults[k], b)) { n++; break; }
-  }
-  trapped = n;
-}
-
-// поле расстояний внутри места: от ближайших цветных кубиков (режим 1) или от проёма (режим 2), через всё, кроме серых
-function buildField(v, mode) {
-  const W = v.x1 - v.x0 + 1, H = v.y1 - v.y0 + 1, N = W * H;
-  if (!v.field || v.field.length !== N) { v.field = new Int16Array(N); v.queue = new Int32Array(N); }
-  const f = v.field, q = v.queue;
-  f.fill(-1);
-  let qh = 0, qt = 0;
-  if (mode === 1) {
-    for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
-      const val = cells[(v.y0 + r) * COLS + v.x0 + c];
-      if (val && val !== GRAY) { f[r * W + c] = 0; q[qt++] = r * W + c; }
-    }
-  } else {
-    for (const d of v.doors) for (let r = d.r0; r <= d.r1; r++) for (let c = d.c0; c <= d.c1; c++) {
-      const i = (r - v.y0) * W + (c - v.x0);
-      if (i >= 0 && i < N && f[i] < 0) { f[i] = 0; q[qt++] = i; }
-    }
-  }
-  while (qh < qt) {
-    const i = q[qh++], y = (i / W) | 0, x = i - y * W, nd = f[i] + 1;
-    let n;
-    if (x > 0 && f[n = i - 1] < 0 && cells[(v.y0 + y) * COLS + v.x0 + x - 1] !== GRAY) { f[n] = nd; q[qt++] = n; }
-    if (x < W - 1 && f[n = i + 1] < 0 && cells[(v.y0 + y) * COLS + v.x0 + x + 1] !== GRAY) { f[n] = nd; q[qt++] = n; }
-    if (y > 0 && f[n = i - W] < 0 && cells[(v.y0 + y - 1) * COLS + v.x0 + x] !== GRAY) { f[n] = nd; q[qt++] = n; }
-    if (y < H - 1 && f[n = i + W] < 0 && cells[(v.y0 + y + 1) * COLS + v.x0 + x] !== GRAY) { f[n] = nd; q[qt++] = n; }
-  }
-  v.fieldMode = mode;
-  v.fieldT = time;
-}
-
-// Помощь шарику внутри места: запертый и давно ничего не разбивший — сворачивает к ближайшим кубикам; в разобранном месте — к выходу.
-// Чем ближе цель, тем круче поворот: иначе шарик мог бы долго кружить вокруг последнего кубика
-function assist(b, dt) {
-  if (b.att) return;
-  for (let k = 0; k < vaults.length; k++) {
-    const v = vaults[k];
-    if (!inVault(v, b)) continue;
-    let mode = 0;
-    if (v.sealed) { if (b.idle > (v.left <= ASSIST_TAIL ? .12 : ASSIST_IDLE)) mode = 1; }
-    else if (v.left <= 0 || v.spent) mode = 2;
-    if (!mode) continue;
-    if (v.fieldMode !== mode || time - v.fieldT > .3) buildField(v, mode);
-    const W = v.x1 - v.x0 + 1, H = v.y1 - v.y0 + 1, f = v.field;
-    const cx = Math.floor(b.x / CELL) - v.x0, cy = Math.floor(b.y / CELL) - v.y0;
-    if (cx < 0 || cy < 0 || cx >= W || cy >= H) return;
-    const here = f[cy * W + cx];
-    let want;
-    if (mode === 2 && here === 0) {                                      // шарик уже в проёме: прямо наружу
-      let ox = 0, oy = 0;
-      for (const d of v.doors) if (b.x >= d.ux0 - 1 && b.x <= d.ux1 + 1 && b.y >= d.uy0 - 1 && b.y <= d.uy1 + 1) { ox = d.ox; oy = d.oy; break; }
-      if (!ox && !oy) return;
-      want = Math.atan2(oy, ox);
-    } else {
-      let best = here < 0 ? 30000 : here, bx = cx, by = cy;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-        const x = cx + dx, y = cy + dy;
-        if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        const d = f[y * W + x];
-        if (d >= 0 && d < best) { best = d; bx = x; by = y; }
-      }
-      if (bx === cx && by === cy) return;
-      want = Math.atan2((v.y0 + by + .5) * CELL - b.y, (v.x0 + bx + .5) * CELL - b.x);
-    }
-    const cur = Math.atan2(b.vy, b.vx), R = Math.max(1, here < 0 ? 4 : here) * CELL;
-    let da = want - cur;
-    if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
-    const m = Math.min(45, Math.max(ASSIST_TURN, 2.2 * SP / R)) * dt, turn = da > m ? m : da < -m ? -m : da, cs = Math.cos(turn), sn = Math.sin(turn);
-    const vx = b.vx * cs - b.vy * sn, vy = b.vx * sn + b.vy * cs, sc = SP / (Math.sqrt(vx * vx + vy * vy) || 1);
-    b.vx = vx * sc; b.vy = vy * sc;                                      // скорость прежняя; «не почти горизонтально» не требуем: внутри запертого места это не мешает
-    return;
-  }
-}
-
-// Воронка: шарик снаружи летит к открытому проёму — чуть сворачиваем его к середине проёма
-function funnel(b, dt) {
-  if (b.att) return;
-  for (let k = 0; k < vaults.length; k++) {
-    const v = vaults[k];
-    if (v.sealed || v.spent || v.left <= 0) continue;
-    for (const d of v.doors) {
-      const cx = (d.ux0 + d.ux1) / 2, cy = (d.uy0 + d.uy1) / 2, rx = b.x - cx, ry = b.y - cy;
-      const along = rx * d.ox + ry * d.oy;                               // сколько шарик снаружи от проёма
-      if (along <= 0 || along > FUNNEL_R) continue;
-      const half = (d.ox ? d.uy1 - d.uy0 : d.ux1 - d.ux0) / 2;
-      if (Math.abs(rx * -d.oy + ry * d.ox) > half + along * .7) continue;   // вне конуса перед проёмом
-      if (b.vx * d.ox + b.vy * d.oy > -SP * .25) continue;               // летит не к проёму
-      const want = Math.atan2(cy - d.oy * 6 - b.y, cx - d.ox * 6 - b.x), cur = Math.atan2(b.vy, b.vx);
-      let da = want - cur;
-      if (da > Math.PI) da -= 2 * Math.PI; else if (da < -Math.PI) da += 2 * Math.PI;
-      const m = FUNNEL_TURN * dt, turn = da > m ? m : da < -m ? -m : da, cs = Math.cos(turn), sn = Math.sin(turn);
-      const vx = b.vx * cs - b.vy * sn, vy = b.vx * sn + b.vy * cs, sc = SP / (Math.sqrt(vx * vx + vy * vy) || 1);
-      b.vx = vx * sc; b.vy = vy * sc;
-      return;
-    }
-  }
-}
-
 /* ================= Бонусы ================= */
-const allTrapped = () => trapped > 0 && trapped >= balls.length;       // все шарики на поле заперты в закрытых местах
-
 function pickBonus() {
-  const w = { launch3: WEIGHTS.launch3, triple: WEIGHTS.triple, wide: WEIGHTS.wide, wall: WEIGHTS.wall };
-  if (allTrapped()) { w.triple *= 1.8; w.wide *= .5; w.wall *= .4; }   // все шарики заперты: «шире» и «стена» им ни к чему, утроение — самое нужное
   let sum = 0;
-  for (const k in w) sum += w[k];
+  for (const k in WEIGHTS) sum += WEIGHTS[k];
   let r = Math.random() * sum;
-  for (const k in w) { r -= w[k]; if (r <= 0) return k; }
+  for (const k in WEIGHTS) { r -= WEIGHTS[k]; if (r <= 0) return k; }
   return 'wide';
 }
 
@@ -941,16 +701,13 @@ function update(dt) {
   if (streakT > 0) { streakT -= dt; if (streakT <= 0) streak = 0; }
 
   if (phase === 'ready' || phase === 'play') {
-    const helpers = phase === 'play' && vaults.length > 0;
     for (let i = balls.length - 1; i >= 0; i--) {
-      if (helpers) { assist(balls[i], dt); funnel(balls[i], dt); }
       if (stepBall(balls[i], dt)) {
         balls[i] = balls[balls.length - 1];
         balls.pop();
       }
     }
     if (phase === 'play') {
-      updateVaults(dt);
       moveCaps(dt);
       if (left <= 0) levelClear();
       else if (balls.length === 0) gameOver();
@@ -1161,40 +918,6 @@ function drawCap(q) {
   ctx.restore();
 }
 
-// вспышка на воротах, когда они закрываются и открываются
-function drawVaults() {
-  for (const v of vaults) {
-    if (v.flash <= 0) continue;
-    ctx.globalAlpha = Math.min(1, v.flash) * .85;
-    ctx.fillStyle = v.flashColor;
-    for (const d of v.doors) ctx.fillRect(d.ux0, d.uy0, d.ux1 - d.ux0, d.uy1 - d.uy0);
-  }
-  ctx.globalAlpha = 1;
-}
-
-// стрелки под входом в коробку: куда целиться (бегут вверх к проёму)
-function drawGateHints() {
-  if (!vaults.length || (phase !== 'ready' && phase !== 'play') || revealT < REVEAL_TIME) return;
-  const base = phase === 'ready' ? 1 : .5;
-  ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = 2.2;
-  for (const v of vaults) {
-    if (!v.hint || v.sealed || v.spent || v.left <= 0) continue;
-    for (const d of v.doors) {
-      const x = (d.ux0 + d.ux1) / 2, y = d.uy1 + 5;
-      for (let k = 0; k < 3; k++) {
-        const a = base * Math.max(0, Math.sin(time * 5.2 - k * 1.15)) * .85;
-        if (a < .03) continue;
-        const yy = y + (2 - k) * 7;
-        ctx.strokeStyle = 'rgba(255,226,125,' + a.toFixed(3) + ')';
-        ctx.beginPath();
-        ctx.moveTo(x - 6, yy + 3.5); ctx.lineTo(x, yy - 2); ctx.lineTo(x + 6, yy + 3.5);
-        ctx.stroke();
-      }
-    }
-  }
-}
-
 function drawPlatform() {
   const w = plat.w, x = plat.x - w / 2, y = PY, c = platCols || { light: '#ffe9a8', dark: '#e0a52e', edge: '#8a5a06', glow: '#ffcf5c' };
   ctx.globalAlpha = .22;
@@ -1370,9 +1093,7 @@ function draw() {
   drawGhosts();
   ctx.setTransform(u, 0, 0, u, 0, 0);
   drawWall();
-  drawVaults();
   drawRings();
-  drawGateHints();
   for (const q of caps) drawCap(q);
   drawPlatform();
   drawAim();
