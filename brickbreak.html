@@ -376,7 +376,7 @@ canvas.addEventListener('contextlost', e => e.preventDefault());
 canvas.addEventListener('contextrestored', () => { sprites = null; resize(); });
 
 /* ================= Уровень ================= */
-const newBall = (x, y, vx, vy) => ({ x, y, vx, vy, att: false, idle: 0 });
+const newBall = (x, y, vx, vy) => ({ x, y, vx, vy, att: false, idle: 0, nudge: false });
 
 function startLevel(level, seed, avoid) {
   game.level = level;
@@ -481,6 +481,17 @@ function fixVel(b) {
   }
 }
 
+// Страховка от зацикливания: шарик давно ничего не разбил — при ближайшем отскоке угол чуть сдвигается.
+// Сдвиг делаем только в момент настоящего удара: в чистом воздухе шарик никогда не меняет курс
+function kick(b) {
+  b.nudge = false;
+  const a = (Math.random() < .5 ? -1 : 1) * rnd(5, 12) * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
+  const vx = b.vx * cs - b.vy * sn, vy = b.vx * sn + b.vy * cs;
+  b.vx = vx;
+  b.vy = vy;
+  fixVel(b);
+}
+
 function killCell(c, r) {
   const i = r * COLS + c, v = cells[i];
   if (!v || v === GRAY) return;
@@ -499,52 +510,61 @@ function killCell(c, r) {
   }
 }
 
-// ударяем шарик о кубики, до которых он дотронулся: цветные разбиваются, серые — нет
+// ударяем шарик о кубики, до которых он дотронулся: цветные разбиваются, серые — нет.
+// Отскок считаем по одной грани за раз, начиная с самой «глубокой»: плоская стена даёт ровное зеркальное отражение,
+// а в углу двух стен шарик разворачивается только по тем граням, в которые он действительно летит
 function collideCells(b) {
-  const c0 = Math.max(0, Math.floor((b.x - BR) / CELL)), c1 = Math.min(COLS - 1, Math.floor((b.x + BR) / CELL));
-  const r0 = Math.max(0, Math.floor((b.y - BR) / CELL)), r1 = Math.min(GR - 1, Math.floor((b.y + BR) / CELL));
-  let nx = 0, ny = 0, pen = 0, hits = 0, gray = false, nk = 0;
-  for (let r = r0; r <= r1; r++) {
-    for (let c = c0; c <= c1; c++) {
-      const v = cells[r * COLS + c];
-      if (!v) continue;
-      const x0 = c * CELL, y0 = r * CELL;
-      const px = b.x < x0 ? x0 : b.x > x0 + CELL ? x0 + CELL : b.x;      // ближайшая к шарику точка кубика
-      const py = b.y < y0 ? y0 : b.y > y0 + CELL ? y0 + CELL : b.y;
-      let dx = b.x - px, dy = b.y - py;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= BR * BR) continue;
-      let depth;
-      if (d2 > 1e-8) {
-        const d = Math.sqrt(d2);
-        dx /= d; dy /= d;
-        depth = BR - d;
-      } else {                                                           // центр шарика внутри кубика: выталкиваем через ближайшую грань
-        const l = b.x - x0, rt = x0 + CELL - b.x, t = b.y - y0, bt = y0 + CELL - b.y, m = Math.min(l, rt, t, bt);
-        if (m === l) { dx = -1; dy = 0; } else if (m === rt) { dx = 1; dy = 0; } else if (m === t) { dx = 0; dy = -1; } else { dx = 0; dy = 1; }
-        depth = BR + m;
-      }
-      nx += dx * depth;
-      ny += dy * depth;
-      if (depth > pen) pen = depth;
-      hits++;
-      if (v === GRAY) gray = true; else { kx[nk] = c; ky[nk] = r; nk++; }
-    }
-  }
-  if (!hits) return;
   const bx = b.x, by = b.y;                                              // где шарик был в момент удара (до выталкивания)
-  const nl = Math.sqrt(nx * nx + ny * ny);
-  if (nl > 1e-9) {
-    nx /= nl; ny /= nl;
-    b.x += nx * pen;
-    b.y += ny * pen;
+  let nk = 0, gray = false, bounced = false;
+  for (let it = 0; it < 4; it++) {
+    const c0 = Math.max(0, Math.floor((b.x - BR) / CELL)), c1 = Math.min(COLS - 1, Math.floor((b.x + BR) / CELL));
+    const r0 = Math.max(0, Math.floor((b.y - BR) / CELL)), r1 = Math.min(GR - 1, Math.floor((b.y + BR) / CELL));
+    let best = 0, nx = 0, ny = 0;
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const v = cells[r * COLS + c];
+        if (!v) continue;
+        const x0 = c * CELL, y0 = r * CELL;
+        const inX = b.x >= x0 && b.x <= x0 + CELL, inY = b.y >= y0 && b.y <= y0 + CELL;
+        let dx = inX ? 0 : b.x < x0 ? b.x - x0 : b.x - x0 - CELL;        // от ближайшей к шарику точки кубика до центра шарика
+        let dy = inY ? 0 : b.y < y0 ? b.y - y0 : b.y - y0 - CELL;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= BR * BR) continue;
+        if (!it) { if (v === GRAY) gray = true; else { kx[nk] = c; ky[nk] = r; nk++; } }   // коснулся — цветной разобьётся
+        if (!inX && !inY) {                                              // шарик задел угол кубика
+          const cc = c + (b.x < x0 ? -1 : 1), rw = r + (b.y < y0 ? -1 : 1);
+          if ((cc >= 0 && cc < COLS && cells[r * COLS + cc]) || (rw >= 0 && rw < GR && cells[rw * COLS + c])) continue;   // это стык двух кубиков одной стены, а не выступ: стену держит грань соседа
+        }
+        let depth;
+        if (inX && inY) {                                                // центр шарика внутри кубика: выталкиваем через ближайшую открытую грань
+          const l = b.x - x0, rt = x0 + CELL - b.x, t = b.y - y0, bt = y0 + CELL - b.y;
+          const open = [c > 0 && !cells[r * COLS + c - 1], c < COLS - 1 && !cells[r * COLS + c + 1], r > 0 && !cells[(r - 1) * COLS + c], r >= GR - 1 || !cells[(r + 1) * COLS + c]];
+          const dist = [l, rt, t, bt];
+          let f = -1;
+          for (let k = 0; k < 4; k++) if (open[k] && (f < 0 || dist[k] < dist[f])) f = k;
+          if (f < 0) { f = 0; for (let k = 1; k < 4; k++) if (dist[k] < dist[f]) f = k; }
+          dx = f === 0 ? -1 : f === 1 ? 1 : 0;
+          dy = f === 2 ? -1 : f === 3 ? 1 : 0;
+          depth = BR + dist[f];
+        } else {
+          const d = Math.sqrt(d2);
+          dx /= d; dy /= d;
+          depth = BR - d;
+        }
+        if (depth > best) { best = depth; nx = dx; ny = dy; }
+      }
+    }
+    if (best <= 0) break;
+    b.x += nx * best;
+    b.y += ny * best;
     const vn = b.vx * nx + b.vy * ny;
     if (vn < 0) {
       b.vx -= 2 * vn * nx;
       b.vy -= 2 * vn * ny;
-      fixVel(b);
+      bounced = true;
     }
   }
+  if (bounced) { if (b.nudge) kick(b); else fixVel(b); }
   if (gray && !nk) sfx.gray();
   if (!nk) return;
   for (let i = 0; i < nk; i++) killCell(kx[i], ky[i]);
@@ -592,26 +612,23 @@ function stepBall(b, dt) {
   b.y += b.vy * dt;
   b.idle += dt;
   if (!(b.x > -60 && b.x < LW + 60 && b.y > -60 && b.y < LH + 60)) return true;    // сюда же попадает NaN
-  if (b.x < BR) { b.x = BR; if (b.vx < 0) b.vx = -b.vx; }
-  else if (b.x > LW - BR) { b.x = LW - BR; if (b.vx > 0) b.vx = -b.vx; }
-  if (b.y < BR) { b.y = BR; if (b.vy < 0) b.vy = -b.vy; }
+  if (b.x < BR) { b.x = BR; if (b.vx < 0) { b.vx = -b.vx; if (b.nudge) kick(b); } }
+  else if (b.x > LW - BR) { b.x = LW - BR; if (b.vx > 0) { b.vx = -b.vx; if (b.nudge) kick(b); } }
+  if (b.y < BR) { b.y = BR; if (b.vy < 0) { b.vy = -b.vy; if (b.nudge) kick(b); } }
   if (b.y < GR * CELL + BR) collideCells(b);
   if (b.vy > 0) hitPlatform(b);
   if (b.vy > 0 && wallT > 0 && b.y + BR >= LH - WALL_H) {                // стена держит: отскакиваем
     b.y = LH - WALL_H - BR;
     b.vy = -b.vy;
-    fixVel(b);
+    if (b.nudge) kick(b); else fixVel(b);
     wallHit = 1;
     sfx.wall();
   } else if (b.y + BR >= LH) {                                           // коснулся нижней границы — пропал
     if (rings.length < 40) addRing(b.x, LH - 2, '#ff8a8a', 2, 15, .35);
     return true;
   }
-  if (b.idle > STALL_TIME) {                                             // давно ничего не разбил — чуть меняем курс, чтобы не зациклился
-    const a = (Math.random() < .5 ? -1 : 1) * rnd(8, 20) * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
-    const vx = b.vx * cs - b.vy * sn, vy = b.vx * sn + b.vy * cs;
-    b.vx = vx; b.vy = vy;
-    fixVel(b);
+  if (b.idle > STALL_TIME) {                                             // давно ничего не разбил: при ближайшем отскоке чуть сдвинем угол, чтобы не зациклился
+    b.nudge = true;
     b.idle = STALL_TIME - 2.5;
   }
   return false;

@@ -97,6 +97,7 @@ const R = 0.14;                 // радиус шарика (в клетках)
 const SPEED = 10;               // скорость, клеток в секунду
 const FAST = 3;                 // во сколько раз ускоряет кнопка
 const BALL_SPACING = .6;        // расстояние между шариками в очереди, клеток
+const GAP_JITTER = .4;          // зазоры в очереди неровные (±40%): ровная цепочка на большой скорости «замирает» или едет назад из-за совпадения с частотой экрана
 const LAUNCH_TIME = 30;         // очередь не растягивается дольше, сек (только для огромных очередей)
 const MAX_BALLS = 600;          // потолок шариков на поле
 const MIN_ANGLE = 8 * Math.PI / 180;
@@ -126,6 +127,7 @@ const HP_GROWTH_MAX = .4;       // ...но не больше чем на 40% (с
 const ROW_SIZES = [[.1, 2], [.35, 3], [.7, 4], [.92, 5], [1, 6]];   // [накопленный шанс, кубиков в новой строке]
 
 const STEP = 1 / 180;           // шаг физики
+const MIN_GAP_STEPS = Math.ceil(2 * R / (SPEED * STEP));   // ближе этого шарики в очереди слипаются: неровные зазоры сжимаем не меньше
 const STEP_BUDGET = 10;         // на физику за один кадр тратим не больше стольких мс: на слабом телефоне игра чуть замедлится, но не зависнет
 const MAX_DPR = 2.5;            // выше разрешение холста не поднимаем: на глаз то же самое, а нагрузка заметно меньше
 const FLOOR = ROWS - R;         // высота, на которой лежат шарики
@@ -213,7 +215,7 @@ let view = 'game';                       // страница одна, но им
 let game = null;                         // {grid, round, launchX, damage, roundDamage, balls, pending, boost, lastWave, prevBest}
 let phase = 'aim';                       // aim | shoot | shift | over
 let lost = false;
-let balls = [], toLaunch = 0, gapSteps = 11, perShot = 1, launchSteps = 0, arrived = 0, shootAge = 0, firstX = null, fireDir = null;
+let balls = [], toLaunch = 0, gapSteps = 11, gapJit = 0, perShot = 1, launchSteps = 0, arrived = 0, shootAge = 0, firstX = null, fireDir = null;
 let aim = null, aimId = null;
 let particles = [], rings = [], texts = [], ghosts = [], megas = [], banner = null;
 const beams = new Map();
@@ -410,6 +412,7 @@ function fire(dir) {
   const slots = Math.floor(LAUNCH_TIME / STEP);                      // сколько шагов отведено на всю очередь
   perShot = Math.max(1, Math.ceil(toLaunch / slots));
   gapSteps = Math.max(1, Math.min(Math.round(BALL_SPACING / (SPEED * STEP)), Math.floor(slots * perShot / toLaunch)));
+  gapJit = Math.min(GAP_JITTER, (gapSteps - MIN_GAP_STEPS) / gapSteps);     // у плотной очереди неровность меньше, у самой плотной нет совсем
   launchSteps = 0;
   game.roundDamage = 0;
   arrived = 0;
@@ -577,7 +580,8 @@ function endRound() {
   const left = game.grid.filter(row => row.some(isBlock)).length;
   const lowest = game.grid.reduce((low, row, r) => row.some(isBlock) ? r : low, 0);
   // не чаще раза в WAVE_GAP раундов и не в тот момент, когда игра и так проиграна
-  const wave = game.round - game.lastWave >= WAVE_GAP && lowest < ROWS - 2 && Math.random() < (WAVE_CHANCE[left] || 0);
+  // (когда поле совсем чисто, бонус даётся всегда, даже если прошлый был недавно)
+  const wave = (left === 0 || game.round - game.lastWave >= WAVE_GAP) && lowest < ROWS - 2 && Math.random() < (WAVE_CHANCE[left] || 0);
   if (wave) game.lastWave = game.round;
   game.boost = wave;
 
@@ -616,7 +620,7 @@ function update(dt) {
       const n = Math.min(perShot, toLaunch);
       for (let i = 0; i < n; i++) balls.push(makeBall(game.launchX, FLOOR, fireDir.x, fireDir.y));
       toLaunch -= n;
-      launchSteps = gapSteps;
+      launchSteps = gapJit > 0 ? Math.max(MIN_GAP_STEPS, Math.round(gapSteps * (1 + (Math.random() * 2 - 1) * gapJit))) : gapSteps;
     }
     for (let i = 0, n = balls.length; i < n; i++) {
       const b = balls[i];
