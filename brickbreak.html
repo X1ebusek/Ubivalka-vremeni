@@ -205,7 +205,7 @@ let balls = [], caps = [], ghosts = [], particles = [], texts = [], rings = [], 
 const plat = { x: LW / 2, w: PLAT_BASE, tw: PLAT_BASE, base: PLAT_BASE };
 let wideT = [], wallT = 0;               // «шире» (по таймеру на каждый бонус) и «стена»
 let time = 0, revealT = 0, clearT = 0, sinceDrop = 0, starter = 0, capId = 0, paused = false, lowQ = false, restartArm = 0;
-let aim = null, aimId = null, aimX = 0, aimY = 0;   // прицел на старте: aimId — чей палец целится, aim — угол выстрела (null — палец ниже шарика, выстрела не будет)
+let aim = null, aimId = null, aimX = 0, aimY = 0, dragId = null;   // прицел на старте: aimId — чей палец целится, aim — угол выстрела (null — палец ниже шарика, выстрела не будет)
 let recent = [];                         // последние рисунки: чтобы не повторялись подряд
 const bumpAt = {};
 const keys = { left: false, right: false };
@@ -396,6 +396,7 @@ function startLevel(level, seed, avoid) {
   const b = newBall(plat.x, PY - BR, 0, 0);
   b.att = true;
   cancelAim();
+  dragId = null;                                               // палец, зажатый ещё с прошлого раунда, платформу в новом не двигает: нужно отпустить и нажать снова
   balls = [b];
   phase = 'ready';
   revealT = 0; clearT = 0; sinceDrop = 0; streak = 0; streakT = 0;
@@ -425,6 +426,7 @@ function openGame() {
 
 function levelClear() {
   phase = 'clear';
+  dragId = null;                                                         // с этого момента и до начала следующего раунда платформа стоит
   clearT = CLEAR_TIME;
   const done = game.level;                                               // столько уровней пройдено в этой игре
   for (const b of balls) addRing(b.x, b.y, '#ffe27d', BR, 22, .4);
@@ -1195,9 +1197,9 @@ $('againBtn').onclick = () => { sfx.ui(); $('over').classList.add('hidden'); new
 $('gearBtn').onclick = () => { sfx.ui(); openSettings(); };
 
 /* ---- управление: в начале уровня зажимаем и целимся, отпускаем — выстрел; в игре ведём палец — платформа едет следом ---- */
-let dragId = null, dragX0 = 0, platX0 = 0;
+let dragX0 = 0, platX0 = 0;
 wrap.addEventListener('pointerdown', e => {
-  if (dragId !== null || aimId !== null || paused || phase === 'over' || settingsOpen()) return;
+  if (dragId !== null || aimId !== null || paused || phase === 'over' || phase === 'clear' || settingsOpen()) return;   // пока идёт «уровень пройден», платформу не двигаем
   try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
   if (phase === 'ready') {                                               // шарик ещё на платформе: целимся
     aimId = e.pointerId;
