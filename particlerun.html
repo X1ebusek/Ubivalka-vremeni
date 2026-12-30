@@ -1,0 +1,1319 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Particle Run</title>
+<link rel="stylesheet" href="core.css">
+<style>
+  /* только Particle Run; общее — в core.css */
+  .lvl { display:flex; flex-direction:column; align-items:center; }
+  .lvl b { font-size:25px; font-weight:900; line-height:1.05; color:#8fd8ff; }
+  .stats .left-col { text-align:left; }
+  .stats .of { margin-left:2px; color:var(--muted); font-size:13px; font-weight:700; }
+  .stats .mid b.done { color:var(--green); }
+  #bar { position:relative; height:6px; margin:0 16px 6px; border-radius:3px; background:rgba(255,255,255,.09); overflow:hidden; }
+  #barFill { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:3px; background:linear-gradient(90deg,#5ad8ff,#5ce39a); transition:width .12s linear; }
+  #board { background:#000; box-shadow:0 0 0 2px #2a3270, 0 0 28px rgba(60,110,255,.22); }
+
+  .toast { bottom:calc(144px + env(safe-area-inset-bottom, 0px)); }   /* выше панели режимов, чтобы не закрывать переключатель */
+  #dock { display:flex; flex-direction:column; gap:8px; padding:6px 12px 12px; transition:opacity .2s; }
+  #dock.off { opacity:.45; pointer-events:none; }
+  #modes { display:grid; grid-template-columns:1fr 1fr; gap:3px; padding:3px; border-radius:15px; background:var(--panel); }
+  #modes button { padding:10px 0; border-radius:12px; color:var(--muted); font-weight:800; font-size:14.5px; }
+  #modes button.on { background:linear-gradient(#3b4799,#2d3678); color:#fff; box-shadow:inset 0 0 0 1px #5864cc; }
+  #tray { display:grid; grid-template-columns:1fr 1fr 1fr 1.1fr; gap:8px; }
+  .slot { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; height:66px; border-radius:14px;
+    background:var(--panel); color:var(--muted); font-size:11.5px; font-weight:700; box-shadow:inset 0 0 0 1.5px var(--line); }
+  .slot:active { filter:brightness(1.2); }
+  .slot .ico { width:40px; height:40px; }
+  .slot .tag { position:absolute; top:4px; right:7px; color:var(--green); font-size:11px; font-weight:900; }
+  .slot.used .ico { opacity:.5; }
+  .slot.armed { color:#fff; background:#2d3678; box-shadow:inset 0 0 0 2px var(--accent), 0 0 16px rgba(255,207,92,.35); animation:breathe 1.3s ease-in-out infinite; }
+  #fireBtn { border-radius:14px; background:linear-gradient(#ffdc7a,#f7b52e); color:#2b1d00; font-weight:900; font-size:17px; letter-spacing:.3px; }
+  #fireBtn:active { filter:brightness(1.1); }
+  #fireBtn.dim { background:#3a4072; color:#8c93c9; }
+</style>
+<script>
+/* если какого-то файла не хватает в репозитории, говорим об этом прямо на экране */
+addEventListener('error', function (e) {
+  var t = e.target;
+  if (!t || (t.tagName !== 'SCRIPT' && t.tagName !== 'LINK')) return;
+  var d = document.createElement('div');
+  d.style.cssText = 'position:fixed;left:12px;right:12px;top:38%;padding:16px;border-radius:14px;background:#5a1630;color:#fff;font:16px/1.4 system-ui,sans-serif;text-align:center;z-index:99999';
+  d.textContent = 'Не найден файл ' + (t.getAttribute('src') || t.getAttribute('href')) + '. Загрузи его в репозиторий на GitHub и дождись новой сборки.';
+  (document.body || document.documentElement).appendChild(d);
+}, true);
+</script>
+</head>
+<body>
+<div id="game" class="screen">
+  <header>
+    <div class="left">
+      <button class="back" id="backBtn">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+        Назад
+      </button>
+      <button class="gear" id="gearBtn" aria-label="Настройки"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="8.6" stroke-width="3.4" stroke-dasharray="3.38 3.38"/><circle cx="12" cy="12" r="5.6" stroke-width="2.6"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg></button>
+    </div>
+    <div class="lvl"><span class="label">Уровень</span><b id="levelEl">1</b></div>
+    <div class="total">
+      <span class="label">Рекорд</span>
+      <span class="value">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 3h10v2h3v3a4 4 0 0 1-3.5 4A5 5 0 0 1 13 14.9V18h3v3H8v-3h3v-3.1A5 5 0 0 1 7.5 12 4 4 0 0 1 4 8V5h3z"/></svg>
+        <b id="recordEl">0</b>
+      </span>
+    </div>
+  </header>
+  <div class="stats">
+    <div class="left-col"><span class="label">Выпущено</span><b id="relEl">0</b><span class="of" id="relOf">/ 150</span></div>
+    <div class="mid"><span class="label">Дошло до верха / нужно</span><b id="reachEl">0</b><span class="of" id="needOf">/ 0</span></div>
+    <div class="right"><span class="label">Уничтожено</span><b id="deadEl">0</b></div>
+  </div>
+  <div id="bar"><i id="barFill"></i></div>
+  <div id="wrap"><canvas id="board"></canvas></div>
+  <div id="dock">
+    <div id="modes">
+      <button id="modeBuild" class="on">Расстановка</button>
+      <button id="modeAim">Стрельба</button>
+    </div>
+    <div id="tray">
+      <button class="slot" id="slot0"><canvas class="ico" id="ico0" width="88" height="88"></canvas><span id="nm0"></span><span class="tag" id="tag0"></span></button>
+      <button class="slot" id="slot1"><canvas class="ico" id="ico1" width="88" height="88"></canvas><span id="nm1"></span><span class="tag" id="tag1"></span></button>
+      <button class="slot" id="slot2"><canvas class="ico" id="ico2" width="88" height="88"></canvas><span id="nm2"></span><span class="tag" id="tag2"></span></button>
+      <button id="fireBtn" class="dim">Огонь</button>
+    </div>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="dialog">
+    <h2>Пауза</h2>
+    <div class="row"><span>Сейчас уровень</span><b id="pLevel"></b></div>
+    <div class="row"><span>Рекорд, уровней</span><b id="pBest"></b></div>
+    <button class="primary" id="resumeBtn">Продолжить</button>
+    <button class="secondary" id="restartBtn">Начать сначала</button>
+    <button class="secondary" id="pMenuBtn">В меню</button>
+  </div>
+</div>
+
+<div id="result" class="overlay hidden">
+  <div class="dialog">
+    <h2 id="resTitle"></h2>
+    <p class="record hidden" id="resRecord">★ Новый рекорд! ★</p>
+    <div class="row"><span>Дошло до верха</span><b id="resReach"></b></div>
+    <div class="row"><span>Нужно было</span><b id="resNeed"></b></div>
+    <div class="row"><span>Выпущено / уничтожено</span><b id="resOther"></b></div>
+    <button class="primary" id="resMain"></button>
+    <button class="secondary" id="resMenu">В меню</button>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="sounds.js"></script>
+<script src="core.js"></script>
+<script src="runsim.js"></script>
+<script src="runlevels.js"></script>
+<script>
+'use strict';
+
+/* ================= Настройки (можно менять) ================= */
+const { COLS, ROWS, CELL, LW, LH, GY0, GY1, CANNON_Y, CANNON_MIN, CANNON_MAX, AIM_MAX, FINISH_Y, STEP, BARREL, SAW_R, NODE_R, HOLE_R, HOLE_K, TELE_R } = RunSim;
+const KB = RunSim.K_BLOCK, KS = RunSim.K_SAW, KH = RunSim.K_HOLE, KF = RunSim.K_FOG, KN = RunSim.K_NODE;
+const KD = RunSim.K_DEFL, KT = RunSim.K_TELE, KP = RunSim.K_PBLOCK, KA = RunSim.K_ACCEL, KC = RunSim.K_SCAT;
+const STEP_BUDGET = 10;                  // на физику за кадр не больше стольких мс
+const MAX_DPR = 2.5;
+const MAX_FX = 420;                      // потолок искр и вспышек
+const RESULT_DELAY = .9;                 // пауза после выстрела перед окном результата
+const BANNER_TIME = 2.6;
+const TAP_SLOP = 12;                     // палец сдвинулся меньше — это нажатие, а не перетаскивание (пиксели экрана)
+
+const TOOLS = {
+  defl: { name: 'Дефлектор', info: 'Дефлектор отражает поток. Нажми на него на поле — повернётся.' },
+  tele: { name: 'Телепорт', info: 'Телепорт: пара порталов. Поставь оба — частицы влетают в один и вылетают из другого.' },
+  block: { name: 'Блок', info: 'Блок: частицы от него отскакивают.' },
+  accel: { name: 'Ускоритель', info: 'Ускоритель: разгоняет частицы в 1,5 раза — помогает пробить туман и чёрную дыру.' },
+  scat: { name: 'Разброс', info: 'Разброс: разбрасывает частицы веером.' }
+};
+const GCOL = { cyan: [90, 216, 255], teal: [90, 240, 215], blue: [140, 160, 255], gold: [255, 214, 102], pink: [255, 138, 216], white: [255, 255, 255], red: [255, 84, 104], orange: [255, 160, 64], violet: [176, 120, 255], green: [92, 227, 154] };
+const PCOL = ['cyan', 'teal', 'blue'];   // цвета обычных частиц
+
+/* ================= Мелочи ================= */
+const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const randSeed = () => ((Math.random() * 4294967295) >>> 0) || 1;
+const rgba = (c, a) => 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+const easeOut = k => 1 - (1 - k) * (1 - k);
+const backOut = t => { t = clamp(t, 0, 1); const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+
+/* ================= Звуки (проигрыватель, настройки и вибрация — в core.js) ================= */
+audio.use(['click', 'shoot', 'land', 'pop', 'boing', 'split', 'ding', 'win', 'lose', 'laser', 'hit']);
+let reachStreak = 0;
+const sfx = {
+  ui() { uiClick(); },
+  fire() { if (audio.can('fire', .2)) audio.play('shoot', .45, jitter(.95, 1.05)); },
+  place() { if (audio.can('place', .08)) audio.play('land', .35, jitter(.95, 1.08)); },
+  reach() { if (audio.can('reach', .05)) audio.play('ding', .26, ladder(Math.floor(reachStreak / 7))); },
+  saw() { if (audio.can('saw', .07)) audio.play('pop', .2, jitter(.75, .95)); },
+  laser() { if (audio.can('laser', .1)) audio.play('laser', .1, jitter(.9, 1.1)); },
+  block() { if (audio.can('block', .09)) audio.play('hit', .13, jitter(.8, 1)); },
+  hole() { if (audio.can('hole', .12)) audio.play('split', .14, jitter(.5, .62)); },
+  tele() { if (audio.can('tele', .1)) audio.play('split', .22, jitter(1.1, 1.3)); },
+  bounce() { if (audio.can('bounce', .1)) audio.play('boing', .15, jitter(.95, 1.2)); },
+  goal() { if (audio.can('goal', .5)) audio.play('ding', .4, 1.5); },
+  win() { if (audio.can('win', .5)) audio.play('win', .55); },
+  lose() { if (audio.can('lose', .5)) audio.play('lose', .5); }
+};
+
+/* ================= Сохранение ================= */
+// {v:1, record, game:{level, seed}|null}. Игра записывается в начале каждого уровня.
+// record — рекорд: сколько уровней пройдено за одну игру.
+function loadSave() {
+  let d = null;
+  try { d = JSON.parse(store.get('particlerun')); } catch (e) {}
+  if (!d || typeof d !== 'object') d = {};
+  const g = d.game && typeof d.game === 'object' ? d.game : null;
+  return {
+    v: 1,
+    record: Math.floor(num(d.record, 0, 0, 1e6)),
+    game: g ? { level: Math.floor(num(g.level, 1, 1, 1e6)), seed: Math.floor(num(g.seed, 0, 0, 4294967295)) } : null
+  };
+}
+const save = loadSave();
+const persist = () => store.set('particlerun', JSON.stringify(save));
+
+/* ================= Состояние ================= */
+let game = null;                         // {level, seed, nextSeed}
+let def = null, world = null;            // уровень и его физический мир
+let phase = 'prep';                      // prep (расставляем и целимся) | flight (идёт выстрел) | result (окно итога)
+let mode = 'build';                      // build — расстановка | aim — прицел и стрельба
+let armed = -1;                          // какой инструмент «в руке» (номер ячейки лотка)
+let slots = [];                          // [{type, cells:[клетка или -1], rot}]
+let paused = false, lowQ = false, restartArm = 0;
+const cannon = { x: LW / 2, ang: 0, kick: 0 };
+let pv = null, pvDirty = true;           // предпросмотр траектории
+let time = 0, resultT = 0, banner = null, goalMet = false, lastRes = null, hintT = 0;
+let lists = { fog: [], holes: [], saws: [], blocks: [], nodes: [] };
+let ptr = null;                          // активный палец
+let ghost = null;                        // переносимый инструмент {slot, x, y, cell, from}
+const keys = { left: false, right: false, ccw: false, cw: false };
+const bumpAt = {};
+
+const wrap = $('wrap'), canvas = $('board'), ctx = canvas.getContext('2d');
+
+function setBump(id, value, scale) {
+  const el = $(id);
+  if (el.textContent === String(value)) return;
+  el.textContent = value;
+  if (time - (bumpAt[id] || -9) > .16) {
+    bumpAt[id] = time;
+    el.animate([{ transform: 'scale(' + scale + ')' }, { transform: 'scale(1)' }], { duration: 170, easing: 'ease-out' });
+  }
+}
+
+/* ================= Размер и готовые картинки ================= */
+let u = 1, dpr = 1, cssPerUnit = 1;      // u — пикселей холста в одной условной единице
+let sprites = null, bg = null;
+
+function rr(g, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+function newSprite(wUnits, hUnits) {
+  const cv = document.createElement('canvas');
+  cv.width = Math.ceil(wUnits * u) + 2;
+  cv.height = Math.ceil(hUnits * u) + 2;
+  const g = cv.getContext('2d');
+  g.translate(cv.width / 2, cv.height / 2);
+  g.scale(u, u);
+  return { cv, g };
+}
+
+function makeGlow(c, R) {
+  const s = newSprite(R * 2, R * 2), g = s.g;
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, R);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(.18, rgba(c, .95));
+  gr.addColorStop(.5, rgba(c, .3));
+  gr.addColorStop(1, rgba(c, 0));
+  g.fillStyle = gr;
+  g.fillRect(-R, -R, R * 2, R * 2);
+  return s.cv;
+}
+
+function makeSaw() {
+  const R = SAW_R + 2, s = newSprite(R * 2, R * 2), g = s.g;
+  const teeth = 12, ro = SAW_R, ri = SAW_R - 4.4, step = Math.PI * 2 / teeth;
+  g.beginPath();
+  for (let i = 0; i < teeth; i++) {                  // зубья «трещоткой»: острие и скошенная спинка
+    const a = i * step;
+    g.lineTo(Math.cos(a) * ri, Math.sin(a) * ri);
+    g.lineTo(Math.cos(a) * ro, Math.sin(a) * ro);
+    g.lineTo(Math.cos(a + step * .86) * ri, Math.sin(a + step * .86) * ri);
+  }
+  g.closePath();
+  const gr = g.createRadialGradient(0, 0, 1, 0, 0, ro);
+  gr.addColorStop(0, '#fff2d6'); gr.addColorStop(.4, '#ffb347'); gr.addColorStop(1, '#c4341f');
+  g.fillStyle = gr; g.fill();
+  g.lineJoin = 'round'; g.lineWidth = 1.1; g.strokeStyle = '#ffe9b8'; g.stroke();
+  g.fillStyle = 'rgba(70,16,6,.75)';
+  for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(Math.cos(i * 1.5708 + .4) * 7.4, Math.sin(i * 1.5708 + .4) * 7.4, 2.1, 0, 6.2832); g.fill(); }
+  g.fillStyle = '#2a0d08'; g.beginPath(); g.arc(0, 0, 3.4, 0, 6.2832); g.fill();
+  g.fillStyle = '#ffd08a'; g.beginPath(); g.arc(0, 0, 1.4, 0, 6.2832); g.fill();
+  return s.cv;
+}
+
+function makeFog() {
+  const R = 30, s = newSprite(R * 2, R * 2), g = s.g;
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, R);
+  gr.addColorStop(0, 'rgba(196,210,255,.55)');
+  gr.addColorStop(.55, 'rgba(170,190,255,.2)');
+  gr.addColorStop(1, 'rgba(150,170,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(-R, -R, R * 2, R * 2);
+  return s.cv;
+}
+
+function makeHaze() {
+  const R = HOLE_R, s = newSprite(R * 2, R * 2), g = s.g;
+  const gr = g.createRadialGradient(0, 0, 8, 0, 0, R);
+  gr.addColorStop(0, 'rgba(120,70,230,.32)');
+  gr.addColorStop(.45, 'rgba(90,50,190,.11)');
+  gr.addColorStop(1, 'rgba(70,40,160,0)');
+  g.fillStyle = gr;
+  g.fillRect(-R, -R, R * 2, R * 2);
+  return s.cv;
+}
+
+// плитка блока: светлый верх, тёмный низ, заклёпки
+function makeTile(light, dark, edge) {
+  const s = newSprite(CELL, CELL), g = s.g, h = CELL / 2 - 2;
+  g.fillStyle = edge;
+  rr(g, -h, -h + 1.6, h * 2, h * 2 - 1.6, 5); g.fill();
+  const gr = g.createLinearGradient(0, -h, 0, h);
+  gr.addColorStop(0, light); gr.addColorStop(1, dark);
+  g.fillStyle = gr;
+  rr(g, -h, -h, h * 2, h * 2 - 2.4, 5); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.2)';
+  rr(g, -h + 2, -h + 2, h * 2 - 4, 3, 1.5); g.fill();
+  g.fillStyle = edge;
+  for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { g.beginPath(); g.arc(x * (h - 5), y * (h - 6), 1.7, 0, 6.2832); g.fill(); }
+  return s.cv;
+}
+
+function makeSprites() {
+  sprites = { glow: {}, saw: makeSaw(), fog: makeFog(), haze: makeHaze(),
+    steel: makeTile('#9aa3c0', '#4b5273', '#2b3050'), teal: makeTile('#6ff2e0', '#20a8b8', '#0e5866') };
+  for (const k in GCOL) sprites.glow[k] = makeGlow(GCOL[k], 9);
+}
+
+function makeBackground() {
+  bg = document.createElement('canvas');
+  bg.width = canvas.width; bg.height = canvas.height;
+  const g = bg.getContext('2d');
+  g.setTransform(u, 0, 0, u, 0, 0);
+  g.fillStyle = '#03040a';
+  g.fillRect(0, 0, LW, LH);
+  const area = g.createLinearGradient(0, GY0, 0, GY1);
+  area.addColorStop(0, 'rgba(46,70,170,.16)');
+  area.addColorStop(1, 'rgba(26,36,100,.05)');
+  g.fillStyle = area;
+  g.fillRect(0, GY0, LW, GY1 - GY0);
+  const low = g.createLinearGradient(0, GY1, 0, LH);
+  low.addColorStop(0, 'rgba(60,90,255,.10)');
+  low.addColorStop(1, 'rgba(60,90,255,0)');
+  g.fillStyle = low;
+  g.fillRect(0, GY1, LW, LH - GY1);
+  g.strokeStyle = 'rgba(110,135,255,.11)';
+  g.lineWidth = .8;
+  g.beginPath();
+  for (let c = 0; c <= COLS; c++) { g.moveTo(c * CELL, GY0); g.lineTo(c * CELL, GY1); }
+  for (let r = 0; r <= ROWS; r++) { g.moveTo(0, GY0 + r * CELL); g.lineTo(LW, GY0 + r * CELL); }
+  g.stroke();
+  g.fillStyle = 'rgba(150,175,255,.3)';                 // точки в узлах сетки
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) g.fillRect(c * CELL - .7, GY0 + r * CELL - .7, 1.4, 1.4);
+  let s = 7;                                            // немного «космической пыли»
+  const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 46; i++) {
+    g.fillStyle = 'rgba(190,205,255,' + (.06 + rand() * .16) + ')';
+    g.fillRect(rand() * LW, rand() * LH, .9, .9);
+  }
+}
+
+function resize() {
+  const w = wrap.clientWidth - 8, h = wrap.clientHeight - 4;
+  if (w <= 0 || h <= 0) return;
+  const ratio = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+  const s = Math.min(w / LW, h / LH);
+  const nu = s * ratio;
+  if (sprites && ratio === dpr && Math.abs(nu - u) < .0005) return;   // размер тот же — холст не трогаем, он бы очистился
+  dpr = ratio; u = nu; cssPerUnit = s;
+  canvas.style.width = LW * s + 'px';
+  canvas.style.height = LH * s + 'px';
+  canvas.width = Math.round(LW * u);
+  canvas.height = Math.round(LH * u);
+  makeSprites();
+  makeBackground();
+  if (game) { drawAllIcons(); draw(); }                                // после смены размера холст пустой
+}
+new ResizeObserver(resize).observe(wrap);
+// если телефон «потерял» холст (нехватка памяти), строим всё заново
+canvas.addEventListener('contextlost', e => e.preventDefault());
+canvas.addEventListener('contextrestored', () => { sprites = null; resize(); });
+
+/* ================= Уровень ================= */
+function buildLists() {
+  lists = { fog: [], holes: [], saws: [], blocks: [], nodes: [] };
+  for (let i = 0; i < COLS * ROWS; i++) {
+    const k = def.cells[i];
+    if (k === KF) lists.fog.push(i);
+    else if (k === KH) lists.holes.push(i);
+    else if (k === KS) lists.saws.push(i);
+    else if (k === KB) lists.blocks.push(i);
+    else if (k === KN) lists.nodes.push(i);
+  }
+}
+
+function startLevel(level, seed) {
+  game.level = level;
+  game.seed = seed;
+  try { def = RunLevels.makeLevel(level, seed); }
+  catch (e) {
+    try { store.set('lastError', String((e && (e.stack || e.message)) || e).slice(0, 300)); } catch (x) {}
+    def = RunLevels.makeLevel(1, seed ^ 1);
+  }
+  world = RunSim.createWorld(def);
+  world.ev = onSim;
+  slots = def.tools.map(t => ({ type: t, cells: t === 'tele' ? [-1, -1] : [-1], rot: 0 }));
+  armed = -1; phase = 'prep'; mode = 'build';
+  cannon.x = LW / 2; cannon.ang = 0; cannon.kick = 0;
+  RunSim.fire(world, cannon.x, cannon.ang);
+  fx.length = 0; ghost = null; ptr = null;
+  goalMet = false; reachStreak = 0; resultT = 0; lastRes = null; hintT = 0;
+  pvDirty = true;
+  buildLists();
+  banner = { title: 'Уровень ' + level, sub: def.title, need: def.need, age: 0, life: BANNER_TIME };
+  $('result').classList.add('hidden');
+  save.game = { level, seed };
+  persist();
+  drawAllIcons();
+  renderDock();
+}
+
+function newGame() {
+  game = { level: 1, seed: randSeed(), nextSeed: 0 };
+  startLevel(1, game.seed);
+}
+
+function openGame() {
+  const g = save.game;
+  if (g) {
+    game = { level: g.level, seed: g.seed || randSeed(), nextSeed: 0 };
+    startLevel(game.level, game.seed);
+  } else newGame();
+}
+
+function retryLevel() {
+  $('result').classList.add('hidden');
+  phase = 'prep'; armed = -1; ghost = null; ptr = null;
+  RunSim.fire(world, cannon.x, cannon.ang);                              // счётчики и частицы — в ноль
+  fx.length = 0;
+  goalMet = false; reachStreak = 0; resultT = 0; lastRes = null;
+  pvDirty = true;
+  renderDock();
+}
+
+function nextLevel() {
+  startLevel(game.level + 1, game.nextSeed || randSeed());
+}
+
+/* ================= Выстрел ================= */
+function fireShot() {
+  if (phase !== 'prep' || paused || settingsOpen()) return;
+  if (mode !== 'aim') { toast('Сначала переключи режим на «Стрельба»', 2200); return; }
+  armed = -1; ghost = null; ptr = null;
+  world.rng = RunSim.makeRng(randSeed());
+  RunSim.fire(world, cannon.x, cannon.ang);
+  cannon.x = world.cx; cannon.ang = world.ang;
+  phase = 'flight';
+  cannon.kick = 1;
+  acc = 0;
+  const m = RunSim.muzzle(world.cx, world.ang);
+  flash(m[0], m[1], 22, .25, 'cyan');
+  ring(m[0], m[1], 4, 24, .3, 'cyan', 2);
+  sfx.fire();
+  haptics.pulse();
+  renderDock();
+}
+
+function stats() { return RunSim.stats(world); }
+
+function endShot() {
+  if (phase !== 'flight') return;
+  const st = stats();
+  const ok = st.reached >= def.need;
+  phase = 'result';
+  lastRes = { ok, st };
+  if (ok) {
+    const done = game.level;
+    lastRes.fresh = done > save.record;
+    save.record = Math.max(save.record, done);
+    game.nextSeed = randSeed();
+    save.game = { level: done + 1, seed: game.nextSeed };
+    persist();
+    confetti(70);
+    sfx.win();
+    haptics.cheer();
+  } else {
+    sfx.lose();
+    haptics.over();
+  }
+  resultT = RESULT_DELAY;
+  renderDock();
+}
+
+function showResult() {
+  const r = lastRes;
+  if (!r || phase !== 'result') return;
+  $('resTitle').textContent = r.ok ? 'Уровень ' + game.level + ' пройден!' : 'Не хватило частиц';
+  $('resRecord').classList.toggle('hidden', !(r.ok && r.fresh));
+  $('resReach').textContent = fmt(r.st.reached);
+  $('resNeed').textContent = fmt(def.need);
+  $('resOther').textContent = fmt(r.st.released) + ' / ' + fmt(r.st.destroyed);
+  $('resMain').textContent = r.ok ? 'Дальше' : 'Ещё раз';
+  $('result').classList.remove('hidden');
+}
+
+/* ================= Инструменты игрока ================= */
+const toolAt = cell => { for (let i = 0; i < slots.length; i++) if (slots[i].cells.indexOf(cell) >= 0) return i; return -1; };
+const cellAt = (lx, ly) => (lx < 0 || lx >= LW || ly < GY0 || ly >= GY1) ? -1 : Math.floor((ly - GY0) / CELL) * COLS + Math.floor(lx / CELL);
+
+function putTool(si, cell) {                                             // поставить ещё не стоящий конец инструмента
+  const s = slots[si], k = s.cells.indexOf(-1);
+  if (k < 0) return false;
+  s.cells[k] = cell;
+  RunSim.placeTool(world, cell, s.type, s.rot);
+  if (s.type === 'tele' && s.cells[0] >= 0 && s.cells[1] >= 0) RunSim.linkPortals(world, s.cells[0], s.cells[1]);
+  pvDirty = true;
+  return true;
+}
+
+function liftTool(si, cell) {                                            // снять один конец инструмента с поля
+  const s = slots[si], k = s.cells.indexOf(cell);
+  if (k < 0) return;
+  RunSim.removeTool(world, cell);
+  s.cells[k] = -1;
+  pvDirty = true;
+}
+
+function rotateTool(si) {
+  const s = slots[si];
+  s.rot = (s.rot + 1) & 3;
+  if (s.cells[0] >= 0) world.rot[s.cells[0]] = s.rot;
+  pvDirty = true;
+  drawIcon(si);
+}
+
+function buildTap(cell) {
+  if (cell < 0) return;
+  const ti = toolAt(cell);
+  if (armed >= 0) {
+    if (ti >= 0) {                                                       // нажали на уже стоящий инструмент — берём его в руку
+      liftTool(ti, cell);
+      armed = ti;
+      sfx.ui(); renderDock();
+      return;
+    }
+    if (!RunSim.canPlace(world, cell)) { toast('Сюда нельзя: клетка занята', 1500); return; }
+    putTool(armed, cell);
+    sfx.place();
+    if (slots[armed].cells.indexOf(-1) < 0) armed = -1;                  // инструмент поставлен целиком
+    renderDock();
+    return;
+  }
+  if (ti < 0) return;
+  if (slots[ti].type === 'defl') { rotateTool(ti); sfx.ui(); }           // дефлектор поворачивается на 90°
+  else { liftTool(ti, cell); armed = ti; sfx.ui(); renderDock(); }       // остальные — берём в руку, чтобы переставить
+}
+
+function onSlot(i) {
+  if (phase !== 'prep' || paused || settingsOpen()) return;
+  sfx.ui();
+  if (mode !== 'build') mode = 'build';
+  const s = slots[i];
+  if (armed === i) armed = -1;
+  else {
+    if (s.cells.indexOf(-1) < 0) for (const c of s.cells.slice()) liftTool(i, c);   // уже стоит — снимаем с поля и берём в руку
+    armed = i;
+    toast(TOOLS[s.type].info, 3600);
+  }
+  renderDock();
+}
+
+function setMode(m) {
+  if (phase !== 'prep' || mode === m) return;
+  sfx.ui();
+  mode = m;
+  armed = -1; ghost = null; ptr = null;
+  if (m === 'aim') $('toast').classList.add('hidden');                   // подсказка про инструмент не должна закрывать пушку
+  renderDock();
+}
+
+/* ================= Значки инструментов ================= */
+// всё рисуется в клетке 40×40 с началом в левом верхнем углу; g — любой контекст с нужным масштабом
+function drawTool(g, type, rot, t, side) {
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  if (type === 'defl') {
+    const T = RunSim.TRI[rot];
+    g.beginPath(); g.moveTo(T.x[0], T.y[0]); g.lineTo(T.x[1], T.y[1]); g.lineTo(T.x[2], T.y[2]); g.closePath();
+    g.fillStyle = 'rgba(70,190,255,.22)'; g.fill();
+    g.lineWidth = 2.2; g.strokeStyle = '#5ad8ff'; g.stroke();
+    g.beginPath(); g.moveTo(T.x[1], T.y[1]); g.lineTo(T.x[2], T.y[2]);   // гипотенуза — зеркало
+    g.lineWidth = 3; g.strokeStyle = '#effcff'; g.stroke();
+    const k = (t * .6) % 1, x = T.x[1] + (T.x[2] - T.x[1]) * k, y = T.y[1] + (T.y[2] - T.y[1]) * k;
+    g.fillStyle = 'rgba(255,255,255,' + (.9 - Math.abs(k - .5)) + ')';
+    g.beginPath(); g.arc(x, y, 1.9, 0, 6.2832); g.fill();
+  } else if (type === 'tele') {
+    const c = side === 1 ? GCOL.pink : GCOL.cyan, a0 = t * 2.2 * (side === 1 ? -1 : 1);
+    g.fillStyle = rgba(c, .16); g.beginPath(); g.arc(20, 20, TELE_R, 0, 6.2832); g.fill();
+    g.lineWidth = 2.2; g.strokeStyle = rgba(c, .95); g.beginPath(); g.arc(20, 20, TELE_R - 1, 0, 6.2832); g.stroke();
+    g.lineWidth = 2.6; g.strokeStyle = rgba(c, .8);
+    for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(20, 20, 10.5, a0 + k * 2.0944, a0 + k * 2.0944 + 1.2); g.stroke(); }
+    g.fillStyle = '#ffffff'; g.font = '900 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(side === 1 ? 'B' : 'A', 20, 20.5);
+  } else if (type === 'block') {
+    g.drawImage(sprites.teal, -1, -1, CELL + 2, CELL + 2);
+  } else if (type === 'accel') {
+    const k = .5 + .5 * Math.sin(t * 5);
+    g.fillStyle = 'rgba(92,227,154,' + (.12 + .1 * k) + ')'; rr(g, 3, 3, 34, 34, 8); g.fill();
+    g.lineWidth = 1.6; g.strokeStyle = 'rgba(92,227,154,.75)'; g.stroke();
+    g.beginPath(); g.moveTo(23, 5); g.lineTo(10, 23); g.lineTo(19, 23); g.lineTo(16, 36); g.lineTo(30, 16); g.lineTo(21, 16); g.closePath();
+    g.fillStyle = '#d8ffe9'; g.fill(); g.lineWidth = 1.4; g.strokeStyle = '#5ce39a'; g.stroke();
+  } else if (type === 'scat') {
+    const c = GCOL.pink;
+    g.fillStyle = 'rgba(255,138,216,.12)'; rr(g, 3, 3, 34, 34, 8); g.fill();
+    g.lineWidth = 1.6; g.strokeStyle = 'rgba(255,138,216,.7)'; g.stroke();
+    g.lineWidth = 2.2; g.strokeStyle = rgba(c, .95);
+    for (let i = 0; i < 8; i++) {
+      const a = i * .7854 + t * .6;
+      g.beginPath(); g.moveTo(20 + Math.cos(a) * 5, 20 + Math.sin(a) * 5); g.lineTo(20 + Math.cos(a) * 13, 20 + Math.sin(a) * 13); g.stroke();
+    }
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(20, 20, 3.2, 0, 6.2832); g.fill();
+  }
+}
+
+// значок в лотке (пара телепортов рисуется двумя маленькими порталами)
+function drawIcon(i) {
+  const cv = $('ico' + i), s = slots[i];
+  if (!cv || !s || !sprites) return;
+  const g = cv.getContext('2d'), k = cv.width / 40;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.setTransform(k, 0, 0, k, 0, 0);
+  if (s.type === 'tele') {
+    g.save(); g.translate(-.7, 14.3); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 0); g.restore();
+    g.save(); g.translate(14.3, -.7); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 1); g.restore();
+  } else drawTool(g, s.type, s.rot, .6, 0);
+}
+function drawAllIcons() { for (let i = 0; i < slots.length; i++) drawIcon(i); }
+
+/* ================= Эффекты ================= */
+const fx = [];                           // {k:0 искра | 1 кольцо | 2 вспышка, ...}
+function fxAdd(o) { if (fx.length < MAX_FX) fx.push(o); }
+function spark(x, y, vx, vy, life, col, len) { fxAdd({ k: 0, x, y, vx, vy, life, age: 0, c: GCOL[col], len }); }
+function ring(x, y, r0, r1, life, col, w) { fxAdd({ k: 1, x, y, r0, r1, life, age: 0, c: GCOL[col], w }); }
+function flash(x, y, r, life, col) { fxAdd({ k: 2, x, y, r, life, age: 0, col }); }
+function burst(x, y, n, sp0, sp1, col, life) {
+  if (lowQ) n = Math.ceil(n / 2);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.2832, s = rnd(sp0, sp1);
+    spark(x, y, Math.cos(a) * s, Math.sin(a) * s, rnd(life * .6, life), col, .045);
+  }
+}
+const CONFETTI = ['cyan', 'gold', 'green', 'pink', 'violet', 'orange'];
+function confetti(n) {
+  for (let i = 0; i < n; i++) {
+    const x = rnd(10, LW - 10), y = rnd(GY0 + 40, GY0 + 140);
+    spark(x, y, rnd(-60, 60), rnd(-200, -40), rnd(.7, 1.3), CONFETTI[i % 6], .05);
+  }
+}
+
+function updateFx(dt) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i];
+    f.age += dt;
+    if (f.age >= f.life) { fx[i] = fx[fx.length - 1]; fx.pop(); continue; }
+    if (f.k === 0) { f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 160 * dt; f.vx *= 1 - 1.2 * dt; }
+  }
+}
+
+function drawFx() {
+  if (!fx.length) return;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < fx.length; i++) {
+    const f = fx[i], k = f.age / f.life;
+    if (f.k === 0) {
+      ctx.strokeStyle = rgba(f.c, 1 - k);
+      ctx.lineWidth = 1.9 * (1 - k) + .5;
+      ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x - f.vx * f.len, f.y - f.vy * f.len); ctx.stroke();
+    } else if (f.k === 1) {
+      ctx.strokeStyle = rgba(f.c, (1 - k) * .9);
+      ctx.lineWidth = f.w * (1 - k) + .5;
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r0 + (f.r1 - f.r0) * easeOut(k), 0, 6.2832); ctx.stroke();
+    } else {
+      ctx.globalAlpha = 1 - k;
+      const r = f.r * (.6 + .6 * easeOut(k));
+      ctx.drawImage(sprites.glow[f.col], f.x - r, f.y - r, r * 2, r * 2);
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// события физики → картинка и звук
+function onSim(type, x, y, a, b) {
+  switch (type) {
+    case RunSim.EV_KILL:
+      if (a === RunSim.R_SAW) { burst(x, y, 6, 70, 190, 'orange', .55); burst(x, y, 2, 80, 160, 'white', .35); flash(x, y, 11, .22, 'orange'); sfx.saw(); }
+      else if (a === RunSim.R_LASER) { burst(x, y, 3, 50, 130, 'red', .4); flash(x, y, 9, .18, 'white'); sfx.laser(); }
+      else if (a === RunSim.R_HOLE) { ring(x, y, 15, 2, .3, 'violet', 1.6); sfx.hole(); }
+      else if (a === RunSim.R_ABSORB) { burst(x, y, 3, 25, 70, 'blue', .35); sfx.block(); }
+      break;
+    case RunSim.EV_REACH:
+      reachStreak++;
+      flash(x, RunSim.FINISH_Y - 3, 12, .4, 'green');
+      if (!lowQ || reachStreak % 2 === 0) spark(x, RunSim.FINISH_Y, rnd(-20, 20), rnd(-90, -40), .5, 'green', .05);
+      sfx.reach();
+      if (!goalMet && world.cnt[RunSim.R_REACH] + 1 >= def.need) {
+        goalMet = true;
+        sfx.goal();
+        haptics.pulse();
+        ring(LW / 2, 16, 10, 190, .7, 'green', 3);
+        confetti(40);
+      }
+      break;
+    case RunSim.EV_TELE:
+      ring(x, y, 5, 27, .35, 'cyan', 2);
+      ring(a, b, 5, 27, .35, 'pink', 2);
+      flash(a, b, 16, .3, 'pink');
+      sfx.tele();
+      break;
+    case RunSim.EV_ACCEL:
+      if (!lowQ || Math.random() < .5) flash(x, y, 10, .22, 'green');
+      break;
+    case RunSim.EV_SCAT:
+      if (Math.random() < .5) burst(x, y, 2, 40, 100, 'pink', .3);
+      break;
+    case RunSim.EV_DEFL:
+      flash(x, y, 8, .16, 'white');
+      sfx.bounce();
+      break;
+    case RunSim.EV_HIT:
+      if (b === KB || b === KP) { flash(x, y, 7, .14, b === KP ? 'teal' : 'blue'); if (a > 150) sfx.block(); }
+      break;
+  }
+}
+
+/* ================= Рисование ================= */
+const beamTime = () => phase === 'flight' ? world.t : time;
+const BEAM_COL = [GCOL.red, GCOL.orange];            // постоянный — красный, ритмичный — янтарный
+
+function drawFinish() {
+  const k = clamp(world.cnt[RunSim.R_REACH] / Math.max(1, def.need), 0, 1);
+  const gl = ctx.createLinearGradient(0, 0, 0, GY0 + 6);
+  gl.addColorStop(0, 'rgba(92,227,154,' + (.16 + .28 * k) + ')');
+  gl.addColorStop(1, 'rgba(92,227,154,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(0, 0, LW, GY0 + 6);
+  ctx.strokeStyle = 'rgba(150,255,205,' + (.45 + .35 * k) + ')';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([6, 5]);
+  ctx.lineDashOffset = -time * 14;
+  ctx.beginPath(); ctx.moveTo(0, FINISH_Y); ctx.lineTo(LW, FINISH_Y); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(150,255,205,' + (.22 + .2 * k) + ')';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < 9; i++) {                      // стрелочки бегут вверх
+    const x = 20 + i * 40, y = 19 - ((time * 12 + i * 6) % 14) + 7;
+    ctx.moveTo(x - 5, y + 3); ctx.lineTo(x, y - 2); ctx.lineTo(x + 5, y + 3);
+  }
+  ctx.stroke();
+}
+
+function drawFog() {
+  for (const i of lists.fog) {
+    const cx = RunSim.cellX(i), cy = RunSim.cellY(i);
+    for (let b = 0; b < 3; b++) {
+      const ph = i * 1.7 + b * 2.1;
+      const x = cx + Math.sin(time * .45 + ph) * 9, y = cy + Math.cos(time * .38 + ph * 1.3) * 8;
+      ctx.globalAlpha = .75;
+      ctx.drawImage(sprites.fog, x - 30, y - 30, 60, 60);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHoles() {
+  for (const i of lists.holes) {
+    const cx = RunSim.cellX(i), cy = RunSim.cellY(i);
+    ctx.drawImage(sprites.haze, cx - HOLE_R, cy - HOLE_R, HOLE_R * 2, HOLE_R * 2);   // зона притяжения
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 3; k++) {                     // кольца «линзы» стягиваются к центру
+      const ph = (time * .5 + k / 3 + i * .13) % 1, r = 44 - 32 * ph;
+      ctx.strokeStyle = 'rgba(170,125,255,' + (.28 * Math.sin(ph * 3.1416)) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.2832); ctx.stroke();
+    }
+    for (let k = 0; k < 4; k++) {                     // диск, закрученный вокруг дыры
+      const a = time * (2.4 - k * .35) + k * 1.9, r = 13 + k * 2.6;
+      ctx.strokeStyle = k === 0 ? 'rgba(255,240,255,.9)' : 'rgba(190,140,255,' + (.75 - k * .14) + ')';
+      ctx.lineWidth = 2.2 - k * .25;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a, a + 2.1 - k * .3); ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 2, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = 'rgba(235,215,255,.85)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 2, 0, 6.2832); ctx.stroke();
+  }
+}
+
+function drawBeams() {
+  const bt = beamTime();
+  for (const b of world.beams) {
+    const c = BEAM_COL[b.mode], on = RunSim.beamOn(b, bt);
+    const x1 = b.h ? b.x1 : b.x, y1 = b.h ? b.y : b.y1, x2 = b.h ? b.x2 : b.x, y2 = b.h ? b.y : b.y2;
+    ctx.lineCap = 'butt';
+    if (on) {
+      const fl = .86 + .14 * Math.sin(time * 47 + b.a);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = rgba(c, .16 * fl); ctx.lineWidth = 13;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.strokeStyle = rgba(c, .6 * fl); ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,' + (.9 * fl) + ')'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+    } else {
+      const soon = RunSim.beamSwitchIn(b, bt) < .3;                      // вот-вот включится: мигает
+      const al = soon ? .35 + .4 * (Math.sin(time * 40) > 0 ? 1 : .3) : .3;
+      ctx.strokeStyle = rgba(c, al); ctx.lineWidth = soon ? 2.2 : 1.5;
+      ctx.setLineDash([2, 6]);
+      ctx.lineDashOffset = -time * 10;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+function drawNode(i) {
+  const cx = RunSim.cellX(i), cy = RunSim.cellY(i);
+  let on = true, c = BEAM_COL[0];
+  for (const b of world.beams) if (b.a === i || b.b === i) { c = BEAM_COL[b.mode]; on = RunSim.beamOn(b, beamTime()); break; }
+  ctx.fillStyle = '#10142e';
+  ctx.beginPath(); ctx.arc(cx, cy, NODE_R, 0, 6.2832); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = rgba(c, on ? .95 : .5);
+  ctx.beginPath(); ctx.arc(cx, cy, NODE_R - .5, 0, 6.2832); ctx.stroke();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(sprites.glow[c === GCOL.red ? 'red' : 'orange'], cx - 9, cy - 9, 18, 18);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = on ? '#fff' : rgba(c, .5);
+  ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, 6.2832); ctx.fill();
+}
+
+function drawSolids() {
+  for (const i of lists.blocks) ctx.drawImage(sprites.steel, RunSim.cellX(i) - CELL / 2 - 1, RunSim.cellY(i) - CELL / 2 - 1, CELL + 2, CELL + 2);
+  for (const i of lists.saws) {
+    const cx = RunSim.cellX(i), cy = RunSim.cellY(i);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = .55 + .2 * Math.sin(time * 6 + i);
+    ctx.drawImage(sprites.glow.orange, cx - 20, cy - 20, 40, 40);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(time * 8 * (i % 2 ? 1 : -1) + i);
+    ctx.drawImage(sprites.saw, -SAW_R - 1, -SAW_R - 1, SAW_R * 2 + 2, SAW_R * 2 + 2);
+    ctx.restore();
+  }
+  for (const i of lists.nodes) drawNode(i);
+}
+
+function drawFieldTools() {
+  for (let si = 0; si < slots.length; si++) {
+    const s = slots[si];
+    for (let k = 0; k < s.cells.length; k++) {
+      const cell = s.cells[k];
+      if (cell < 0) continue;
+      ctx.save();
+      ctx.translate((cell % COLS) * CELL, GY0 + Math.floor(cell / COLS) * CELL);
+      drawTool(ctx, s.type, s.rot, time, k);
+      ctx.restore();
+    }
+  }
+}
+
+function drawHighlights() {
+  if (phase !== 'prep' || mode !== 'build') return;
+  const hold = ghost ? ghost.slot : armed;
+  if (hold < 0) return;
+  const pulse = .5 + .5 * Math.sin(time * 5);
+  ctx.strokeStyle = 'rgba(255,207,92,' + (.25 + .25 * pulse) + ')';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  for (let i = 0; i < COLS * ROWS; i++) {
+    if (!RunSim.canPlace(world, i)) continue;
+    rr(ctx, (i % COLS) * CELL + 3, GY0 + Math.floor(i / COLS) * CELL + 3, CELL - 6, CELL - 6, 7);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  if (ghost) {                                       // куда упадёт переносимый инструмент
+    if (ghost.cell >= 0) {
+      const ok = RunSim.canPlace(world, ghost.cell);
+      ctx.fillStyle = ok ? 'rgba(92,227,154,.22)' : 'rgba(255,84,104,.2)';
+      rr(ctx, (ghost.cell % COLS) * CELL + 2, GY0 + Math.floor(ghost.cell / COLS) * CELL + 2, CELL - 4, CELL - 4, 8);
+      ctx.fill();
+    }
+    ctx.save();
+    ctx.globalAlpha = .9;
+    ctx.translate(ghost.x - CELL / 2, ghost.y - CELL / 2 - 30);
+    drawTool(ctx, slots[ghost.slot].type, slots[ghost.slot].rot, time, slots[ghost.slot].cells.indexOf(-1) === 0 ? 0 : 1);
+    ctx.restore();
+  }
+}
+
+function strokeSegs(segs) {
+  for (const s of segs) {
+    if (s.length < 4) continue;
+    ctx.beginPath();
+    ctx.moveTo(s[0], s[1]);
+    for (let i = 2; i < s.length; i += 2) ctx.lineTo(s[i], s[i + 1]);
+    ctx.stroke();
+  }
+}
+
+function drawPreview() {
+  if (phase !== 'prep') return;
+  if (pvDirty || !pv) { pv = RunSim.preview(world, cannon.x, cannon.ang); pvDirty = false; }
+  const k = mode === 'aim' ? 1 : .4;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.setLineDash([]);
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(90,216,255,' + .11 * k + ')';
+  strokeSegs(pv.segs);
+  ctx.setLineDash([2.2, 6.5]);
+  ctx.lineDashOffset = -time * 44;
+  ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(200,244,255,' + .9 * k + ')';
+  strokeSegs(pv.segs);
+  ctx.setLineDash([]);
+  ctx.globalCompositeOperation = 'source-over';
+  const why = pv.why;
+  if (why === RunSim.R_REACH) {                      // дошла до верха — зелёная метка
+    ctx.strokeStyle = 'rgba(92,227,154,' + .95 * k + ')'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(pv.x, FINISH_Y, 5 + Math.sin(time * 6), 0, 6.2832); ctx.stroke();
+  } else if (why) {                                  // погибла — красный крестик
+    ctx.strokeStyle = 'rgba(255,100,120,' + .95 * k + ')'; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(pv.x - 5, pv.y - 5); ctx.lineTo(pv.x + 5, pv.y + 5);
+    ctx.moveTo(pv.x + 5, pv.y - 5); ctx.lineTo(pv.x - 5, pv.y + 5);
+    ctx.stroke();
+  }
+}
+
+function drawCannon() {
+  const x = cannon.x, y = CANNON_Y, active = mode === 'aim' && phase === 'prep';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = active ? 'rgba(90,216,255,.55)' : 'rgba(120,140,255,.24)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(CANNON_MIN - 12, y + 19); ctx.lineTo(CANNON_MAX + 12, y + 19); ctx.stroke();
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let sx = CANNON_MIN; sx <= CANNON_MAX + .1; sx += 38) { ctx.moveTo(sx, y + 15); ctx.lineTo(sx, y + 23); }
+  ctx.stroke();
+  const kick = cannon.kick * 4;
+  ctx.fillStyle = '#141a45';
+  rr(ctx, x - 22, y + 6, 44, 14, 5); ctx.fill();
+  ctx.strokeStyle = active ? '#8fd8ff' : '#5a67c8'; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(cannon.ang);
+  ctx.fillStyle = '#202a70';
+  rr(ctx, -5.5, -BARREL + kick, 11, BARREL + 2 - kick, 3); ctx.fill();
+  ctx.strokeStyle = active ? '#a8e6ff' : '#6f7be0'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = active ? '#8fd8ff' : '#5a67c8';
+  rr(ctx, -7, -BARREL + kick - 1.5, 14, 5, 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#242d78';
+  ctx.beginPath(); ctx.arc(x, y, 13, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = active ? '#8fd8ff' : '#5a67c8'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(sprites.glow.cyan, x - 11, y - 11, 22, 22);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawParts() {
+  const ps = world.parts;
+  if (!ps.length) return;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  const names = ['cyan', 'teal', 'blue', 'gold', 'pink'];
+  const cname = p => p.bs > 0 ? 3 : p.tj > 0 ? 4 : p.hue;
+  if (!lowQ) {                                       // хвосты
+    for (let c = 0; c < 5; c++) {
+      ctx.strokeStyle = rgba(GCOL[names[c]], .3);
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
+        if (cname(p) !== c) continue;
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * .034, p.y - p.vy * .034);
+      }
+      ctx.stroke();
+    }
+  }
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i], r = 5.6 + (p.k - 1) * 3;
+    ctx.drawImage(sprites.glow[names[cname(p)]], p.x - r, p.y - r, r * 2, r * 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function textOut(txt, x, y, size, fill, weight) {
+  ctx.font = (weight || 800) + ' ' + size + 'px system-ui, sans-serif';
+  ctx.lineJoin = 'round'; ctx.lineWidth = 3.2;
+  ctx.strokeStyle = 'rgba(3,4,12,.9)';
+  ctx.strokeText(txt, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(txt, x, y);
+}
+
+function drawHint() {
+  if (phase !== 'prep' || game.level > 2 || banner || ptr || ghost) return;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.globalAlpha = .6 + .35 * Math.sin(time * 4);
+  const y = GY1 - 14;
+  if (mode === 'build') {
+    textOut(armed >= 0 ? 'Нажми на пустую клетку — поставишь' : 'Выбери инструмент внизу и поставь на поле', LW / 2, y, 12, '#ffe9a8');
+    textOut('Потом включи «Стрельба»', LW / 2, y + 15, 10.5, '#c9ceff', 700);
+  } else {
+    textOut('Двигай пушку внизу, целься пальцем по полю', LW / 2, y, 12, '#c9ceff');
+    textOut('Готово — жми «Огонь»', LW / 2, y + 15, 10.5, '#ffe9a8', 700);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawBanner() {
+  if (!banner) return;
+  const grow = backOut(Math.min(1, banner.age / .35));
+  ctx.save();
+  ctx.globalAlpha = banner.age > banner.life - .4 ? Math.max(0, (banner.life - banner.age) / .4) : 1;
+  ctx.translate(LW / 2, GY0 + 7 * CELL);
+  ctx.scale(Math.max(.01, grow), Math.max(.01, grow));
+  const bw = 290, bh = 76;
+  ctx.fillStyle = 'rgba(8,12,34,.9)';
+  rr(ctx, -bw / 2, -bh / 2, bw, bh, 16); ctx.fill();
+  ctx.strokeStyle = '#5ad8ff'; ctx.lineWidth = 2.2; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff'; ctx.font = '900 25px system-ui, sans-serif';
+  ctx.fillText(banner.title, 0, -17);
+  ctx.fillStyle = '#ffe9a8'; ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText(banner.sub, 0, 6);
+  ctx.fillStyle = '#9fe8ff'; ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText('нужно довести: ' + banner.need + ' из ' + def.N, 0, 25);
+  ctx.restore();
+}
+
+function draw() {
+  if (!sprites || !game || !world) return;
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(bg, 0, 0);
+  ctx.setTransform(u, 0, 0, u, 0, 0);
+  drawFinish();
+  drawFog();
+  drawHoles();
+  drawBeams();
+  drawSolids();
+  drawFieldTools();
+  drawHighlights();
+  drawPreview();
+  drawCannon();
+  drawParts();
+  drawFx();
+  drawHint();
+  drawBanner();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/* ================= Экраны и кнопки ================= */
+const shown = {};                        // что уже выведено на экран
+function updateHud() {
+  if (!game || !world) return;
+  const st = RunSim.stats(world);
+  const rec = Math.max(save.record, 0);
+  if (shown.rec !== rec) { shown.rec = rec; setBump('recordEl', fmt(rec), 1.28); }
+  if (shown.level !== game.level) { shown.level = game.level; setText('levelEl', game.level); }
+  if (shown.rel !== st.released) { shown.rel = st.released; setText('relEl', fmt(st.released)); }
+  if (shown.n !== def.N) { shown.n = def.N; setText('relOf', '/ ' + def.N); }
+  if (shown.reach !== st.reached) { shown.reach = st.reached; setBump('reachEl', fmt(st.reached), 1.25); }
+  if (shown.need !== def.need) { shown.need = def.need; setText('needOf', '/ ' + def.need); }
+  if (shown.dead !== st.destroyed) { shown.dead = st.destroyed; setText('deadEl', fmt(st.destroyed)); }
+  const done = st.reached >= def.need;
+  if (shown.done !== done) { shown.done = done; $('reachEl').classList.toggle('done', done); }
+  const pct = Math.round(clamp(st.reached / def.need, 0, 1) * 100);
+  if (shown.pct !== pct) { shown.pct = pct; $('barFill').style.width = pct + '%'; }
+}
+
+function renderDock() {
+  const prep = phase === 'prep';
+  $('modeBuild').classList.toggle('on', mode === 'build');
+  $('modeAim').classList.toggle('on', mode === 'aim');
+  $('dock').classList.toggle('off', !prep);
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i], n = s.cells.filter(c => c >= 0).length, full = n === s.cells.length;
+    const el = $('slot' + i);
+    el.classList.toggle('armed', armed === i && prep);
+    el.classList.toggle('used', full);
+    setText('nm' + i, TOOLS[s.type].name);
+    setText('tag' + i, s.type === 'tele' ? (full ? '✓' : n + '/2') : (full ? '✓' : ''));
+  }
+  $('fireBtn').classList.toggle('dim', !(prep && mode === 'aim'));
+}
+
+function openMenu() { go('index.html'); }
+
+function pauseGame() {
+  if (paused || !game) return;
+  paused = true;
+  ptr = null; ghost = null;
+  setText('pLevel', game.level);
+  setText('pBest', fmt(save.record));
+  $('restartBtn').textContent = 'Начать сначала';
+  restartArm = 0;
+  $('pause').classList.remove('hidden');
+}
+
+function resumeGame() {
+  if (!paused) return;
+  paused = false;
+  last = performance.now();
+  acc = 0;
+  $('pause').classList.add('hidden');
+}
+
+$('backBtn').onclick = () => { sfx.ui(); pauseGame(); };
+$('pMenuBtn').onclick = () => { sfx.ui(); openMenu(); };
+$('resMenu').onclick = () => { sfx.ui(); openMenu(); };
+$('resumeBtn').onclick = () => { sfx.ui(); resumeGame(); };
+$('restartBtn').onclick = () => {        // начать с первого уровня — только вторым нажатием, чтобы не потерять игру случайно
+  sfx.ui();
+  const now = performance.now();
+  if (now - restartArm > 3000) {
+    restartArm = now;
+    $('restartBtn').textContent = 'Точно начать сначала?';
+    return;
+  }
+  paused = false;
+  $('pause').classList.add('hidden');
+  newGame();
+  last = performance.now();
+  acc = 0;
+};
+$('resMain').onclick = () => { sfx.ui(); if (lastRes && lastRes.ok) nextLevel(); else retryLevel(); };
+$('gearBtn').onclick = () => { sfx.ui(); openSettings(); };
+$('modeBuild').onclick = () => setMode('build');
+$('modeAim').onclick = () => setMode('aim');
+$('fireBtn').onclick = () => fireShot();
+for (let i = 0; i < 3; i++) $('slot' + i).onclick = () => onSlot(i);
+
+/* ---- управление пальцем ---- */
+// режим «Расстановка»: нажатие по клетке ставит/поворачивает/берёт инструмент; зажатый на поле инструмент можно перетащить.
+// режим «Стрельба»: у нижнего края палец ведёт пушку, выше — задаёт угол (ствол смотрит на палец)
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * LW, (e.clientY - r.top) / r.height * LH];
+}
+
+function applyAim(kind, lx, ly) {
+  if (kind === 'cannon') cannon.x = clamp(lx, CANNON_MIN, CANNON_MAX);
+  else cannon.ang = clamp(Math.atan2(lx - cannon.x, Math.max(10, CANNON_Y - ly)), -AIM_MAX, AIM_MAX);
+  pvDirty = true;
+}
+
+wrap.addEventListener('pointerdown', e => {
+  if (ptr || paused || phase !== 'prep' || settingsOpen()) return;
+  try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+  const [lx, ly] = toLogical(e);
+  ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, kind: 'tap', cell: cellAt(lx, ly), moved: false };
+  if (mode === 'aim') {
+    ptr.kind = ly > GY1 - 6 ? 'cannon' : 'angle';
+    applyAim(ptr.kind, lx, ly);
+  } else if (armed < 0 && ptr.cell >= 0 && toolAt(ptr.cell) >= 0) ptr.kind = 'tool';
+});
+
+wrap.addEventListener('pointermove', e => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const [lx, ly] = toLogical(e);
+  if (Math.hypot(e.clientX - ptr.x0, e.clientY - ptr.y0) > TAP_SLOP) ptr.moved = true;
+  if (mode === 'aim') { if (ptr.kind !== 'tap') applyAim(ptr.kind, lx, ly); return; }
+  if (ptr.kind === 'tool' && ptr.moved && !ghost) {                      // потащили инструмент: снимаем его с клетки
+    const si = toolAt(ptr.cell);
+    if (si < 0) { ptr.kind = 'tap'; return; }
+    ghost = { slot: si, from: ptr.cell, x: lx, y: ly, cell: cellAt(lx, ly) };
+    liftTool(si, ptr.cell);
+  }
+  if (ghost) { ghost.x = clamp(lx, 0, LW); ghost.y = clamp(ly, GY0, GY1); ghost.cell = cellAt(lx, ly); }
+});
+
+function releasePointer(e, cancel) {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const p = ptr;
+  ptr = null;
+  if (mode === 'aim') return;
+  if (ghost) {                                                           // отпустили перенесённый инструмент
+    const g = ghost;
+    ghost = null;
+    if (!cancel && g.cell >= 0 && RunSim.canPlace(world, g.cell)) { putTool(g.slot, g.cell); sfx.place(); }
+    else putTool(g.slot, g.from);                                        // некуда — возвращаем на старое место
+    renderDock();
+    return;
+  }
+  if (!cancel && !p.moved) buildTap(p.cell);
+}
+wrap.addEventListener('pointerup', e => releasePointer(e, false));
+wrap.addEventListener('pointercancel', e => releasePointer(e, true));
+
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+  else if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+  else if (e.key === ',') keys.ccw = true;
+  else if (e.key === '.') keys.cw = true;
+  else if (e.key === ' ' || e.key === 'Enter') fireShot();
+  else if (e.key === 'Escape') { if (paused) resumeGame(); else pauseGame(); }
+});
+addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+  else if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+  else if (e.key === ',') keys.ccw = false;
+  else if (e.key === '.') keys.cw = false;
+});
+
+// кнопка/жест «назад» на телефоне (вызывается из APK): первое нажатие — пауза, второе — в меню
+window.onAndroidBack = () => {
+  if (settingsOpen()) { closeSettings(); return true; }
+  if (ghost || ptr) { ptr = null; ghost = null; return true; }
+  if (armed >= 0) { armed = -1; renderDock(); return true; }
+  if (paused) openMenu(); else pauseGame();
+  return true;
+};
+// свернули приложение — игра сама встаёт на паузу
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseGame();
+  ptr = null; ghost = null;
+  last = performance.now();
+  acc = 0;
+});
+
+/* ================= Главный цикл ================= */
+let last = performance.now(), acc = 0, loopId = 0, lastTick = last, failures = 0, lastFail = -1e9, load = 0;
+
+function frame(now) {
+  const dt = Math.min(.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  if (!game) return;
+  const t0 = performance.now();
+  if (!paused && !settingsOpen()) {
+    time += dt;
+    if (phase === 'prep' && mode === 'aim') {                            // стрелки на клавиатуре (для проверки на компьютере)
+      if (keys.left) { cannon.x = clamp(cannon.x - 220 * dt, CANNON_MIN, CANNON_MAX); pvDirty = true; }
+      if (keys.right) { cannon.x = clamp(cannon.x + 220 * dt, CANNON_MIN, CANNON_MAX); pvDirty = true; }
+      if (keys.ccw) { cannon.ang = clamp(cannon.ang - .9 * dt, -AIM_MAX, AIM_MAX); pvDirty = true; }
+      if (keys.cw) { cannon.ang = clamp(cannon.ang + .9 * dt, -AIM_MAX, AIM_MAX); pvDirty = true; }
+    }
+    if (phase === 'flight') {
+      acc = Math.min(acc + dt, STEP * 60);
+      let n = 0;
+      while (acc >= STEP) {
+        RunSim.step(world);
+        acc -= STEP;
+        if (RunSim.isShotDone(world)) { endShot(); break; }
+        // не успеваем за кадр — отбрасываем остаток: игра чуть замедлится, но интерфейс не зависнет
+        if ((++n & 3) === 0 && performance.now() - t0 > STEP_BUDGET) { acc = 0; break; }
+      }
+    }
+    updateFx(dt);
+    cannon.kick = Math.max(0, cannon.kick - dt * 7);
+    if (banner) { banner.age += dt; if (banner.age >= banner.life) banner = null; }
+    if (resultT > 0) { resultT -= dt; if (resultT <= 0) showResult(); }
+  }
+  draw();
+  updateHud();
+  // скользящее среднее времени кадра: если телефон не тянет, упрощаем эффекты
+  load += (performance.now() - t0 - load) * .05;
+  if (!lowQ && load > 22) lowQ = true; else if (lowQ && load < 10) lowQ = false;
+}
+
+function hardReset() {
+  failures = 0;
+  save.game = null;
+  persist();
+  game = null;
+  store.set('notice', 'Игра сбилась и начнётся заново. Рекорд сохранён.');
+  openMenu();
+}
+
+// если в кадре случилась ошибка, игра не должна замирать: собираем уровень заново
+function recover(n) {
+  if (n >= 3 || !game) return hardReset();
+  acc = 0;
+  startLevel(game.level, game.seed);
+  toast('Игра восстановилась после сбоя', 5000);
+}
+
+function fail(e) {
+  const t = performance.now();
+  failures = t - lastFail < 4000 ? failures + 1 : 1;
+  lastFail = t;
+  try { store.set('lastError', String((e && (e.stack || e.message)) || e).slice(0, 300)); } catch (x) {}
+  try { canvas.width = canvas.width; sprites = null; resize(); } catch (x) {}   // кадр мог оборваться посреди рисования: холст чистим и строим заново
+  try { recover(failures); } catch (x) { try { hardReset(); } catch (y) {} }
+}
+
+function startLoop() {
+  const id = ++loopId;
+  const tick = now => {
+    if (id !== loopId) return;                // старая цепочка кадров сама затухает
+    requestAnimationFrame(tick);              // следующий кадр заказываем ДО работы: ошибка внутри кадра не остановит игру
+    lastTick = performance.now();
+    try { frame(now); } catch (e) { fail(e); }
+  };
+  requestAnimationFrame(tick);
+}
+
+// сторож: если кадры перестали приходить (а приложение на экране) — запускаем цепочку заново
+setInterval(() => {
+  if (!document.hidden && performance.now() - lastTick > 2500) startLoop();
+}, 1000);
+
+mountSettings({ onOpen: () => { ptr = null; ghost = null; }, onClose: () => { last = performance.now(); acc = 0; } });
+resize();
+openGame();
+resize();
+startLoop();
+
+</script>
+</body>
+</html>

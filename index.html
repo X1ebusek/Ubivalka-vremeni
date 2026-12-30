@@ -20,9 +20,11 @@
     background:linear-gradient(135deg,#2c3470,#222754); box-shadow:0 10px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.1);
     animation:pop .45s cubic-bezier(.2,1.4,.4,1) .08s both; }
   .card + .card { animation-delay:.18s; }
+  .card + .card + .card { animation-delay:.28s; }
   .card:active { filter:brightness(1.15); }
   .card .icon { animation:bob 2.6s ease-in-out infinite; }
   .card + .card .icon { animation-delay:-1.3s; }
+  .card + .card + .card .icon { animation-delay:-.6s; }
   @keyframes bob { 50% { transform:translateY(-5px) rotate(-4deg); } }
   .card .info { flex:1; min-width:0; }
   .card b { display:block; font-size:21px; }
@@ -30,14 +32,19 @@
   .go { padding:11px 13px; border-radius:13px; background:linear-gradient(#ffdc7a,#f7b52e); color:#2b1d00; font-weight:800;
     animation:breathe 1.8s ease-in-out infinite; }
   .menu-settings { display:flex; align-items:center; gap:12px; width:100%; margin-top:auto; padding:14px 16px; border-radius:18px; text-align:left;
-    background:rgba(35,41,85,.7); color:var(--muted); animation:pop .45s cubic-bezier(.2,1.4,.4,1) .38s both; }
+    background:rgba(35,41,85,.7); color:var(--muted); animation:pop .45s cubic-bezier(.2,1.4,.4,1) .48s both; }
   .menu-settings:active { filter:brightness(1.2); }
   .menu-settings span { flex:1; min-width:0; }
   .menu-settings b { display:block; color:var(--text); font-size:16px; }
   .menu-settings small { display:block; margin-top:2px; font-size:12.5px; }
   .soon { padding:24px; border:2px dashed var(--line); border-radius:22px; color:var(--muted); text-align:center;
-    animation:pop .45s cubic-bezier(.2,1.4,.4,1) .28s both; }
+    animation:pop .45s cubic-bezier(.2,1.4,.4,1) .38s both; }
   .ver { text-align:center; color:#5d669f; font-size:11.5px; min-height:14px; }
+  @media (max-height:700px) {            /* невысокие экраны: три карточки и настройки должны поместиться */
+    #menu { padding-top:34px; gap:12px; }
+    .card { padding:12px 16px; }
+    .soon { padding:14px; }
+  }
 </style>
 <script>
 /* если какого-то файла не хватает в репозитории, говорим об этом прямо на экране */
@@ -100,6 +107,28 @@ addEventListener('error', function (e) {
     <span class="go" id="breakGo">Играть</span>
   </button>
 
+  <button class="card" id="runBtn">
+    <svg class="icon" width="54" height="54" viewBox="0 0 54 54">
+      <path d="M4 5h46" stroke="#55e0a2" stroke-width="2" stroke-dasharray="4 3" stroke-linecap="round" opacity=".75"/>
+      <g>
+        <circle cx="17" cy="10" r="2.1" fill="#8fe9ff"/><circle cx="30" cy="11" r="2.3" fill="#55e0a2"/><circle cx="40" cy="15" r="2" fill="#62bdff"/>
+        <circle cx="22" cy="17" r="2.5" fill="#5ad8ff"/><circle cx="34" cy="20" r="2.3" fill="#8fe9ff"/>
+        <circle cx="14" cy="22" r="2" fill="#62bdff"/><circle cx="26" cy="25" r="2.7" fill="#55e0a2"/><circle cx="39" cy="26" r="1.9" fill="#5ad8ff"/>
+        <circle cx="20" cy="31" r="2.2" fill="#8fe9ff"/><circle cx="31" cy="32" r="2.5" fill="#62bdff"/>
+      </g>
+      <rect x="24.5" y="30" width="7" height="15" rx="2.6" fill="#8e96c8" transform="rotate(-14 28 44)"/>
+      <rect x="13" y="42" width="30" height="10" rx="5" fill="#4a57c4"/>
+      <circle cx="28" cy="43" r="6.4" fill="#2b3478"/>
+      <circle cx="28" cy="43" r="3.6" fill="#5ad8ff"/>
+    </svg>
+    <span class="info">
+      <b>Particle Run</b>
+      <small id="runNow"></small>
+      <small id="runBest"></small>
+    </span>
+    <span class="go" id="runGo">Играть</span>
+  </button>
+
   <div class="soon">Новые игры скоро</div>
 
   <button class="menu-settings" id="menuSettings">
@@ -142,10 +171,19 @@ function renderMenu() {
   setText('breakNow', kg ? `Уровень ${toInt(kg.level, 1)}` : 'Новая игра');
   setText('breakBest', rec > 0 ? `Рекорд: ${fmt(rec)} ${levelsWord(rec)}` : 'Рекорд: пока нет');
   setText('breakGo', kg ? 'Дальше' : 'Играть');
+
+  // Particle Run: рекорд — сколько уровней пройдено за одну игру
+  const run = readSave('particlerun') || {};
+  const rg = run.game && typeof run.game === 'object' ? run.game : null;
+  const rrec = toInt(run.record, 0);
+  setText('runNow', rg ? `Уровень ${toInt(rg.level, 1)}` : 'Новая игра');
+  setText('runBest', rrec > 0 ? `Рекорд: ${fmt(rrec)} ${levelsWord(rrec)}` : 'Рекорд: пока нет');
+  setText('runGo', rg ? 'Дальше' : 'Играть');
 }
 
 $('blastBtn').onclick = () => go('brickblast.html');
 $('breakBtn').onclick = () => go('brickbreak.html');
+$('runBtn').onclick = () => go('particlerun.html');
 $('menuSettings').onclick = () => { uiClick(); openSettings(); };
 
 mountSettings({
