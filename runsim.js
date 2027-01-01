@@ -37,9 +37,10 @@ const SAW_R = 15;                        // пила
 const NODE_R = 9;                        // столбик лазерного узла
 const BEAM_HALF = 4;                     // половина толщины луча
 const HOLE_R = 95, HOLE_K = 10, HOLE_A = 1100, HOLE_SWIRL = .12, HOLE_DRAG = 5;   // чёрная дыра: радиус притяжения, радиус поглощения, сила, закрутка, торможение
+const WHITE_R = 100, WHITE_A = 5500;     // белая дыра: радиус отталкивания и сила в центре (генератор подбирает силу под высоту ворот)
 const TELE_R = 17, TELE_TURN = 5 * Math.PI / 180, TELE_JIT = 3;                   // портал
+const TELE_CAP_FRAC = .35;               // пара порталов пропускает столько частиц, сколько составляет эта доля от нужного числа, потом перегорает
 const ACCEL_K = 1.5;                     // ускоритель: скорость ×1,5 при каждом заходе в клетку
-const SCAT_ANG = 40 * Math.PI / 180;     // «разброс»: поворот на случайный угол в этих пределах
 const BLOCK_E = .45, BLOCK_S = 30 * Math.PI / 180, BLOCK_ABSORB = .35;           // опасный блок: упругость, разлёт, шанс «остановить» частицу
 const PBLOCK_E = .8, PBLOCK_S = 5 * Math.PI / 180;                               // блок игрока
 const NODE_E = .5;
@@ -47,22 +48,24 @@ const DEFL_HYP = .96, DEFL_LEG = .7, DEFL_S = 1.5 * Math.PI / 180;              
 
 /* ================= Что лежит в клетке ================= */
 const K_EMPTY = 0, K_BLOCK = 1, K_SAW = 2, K_HOLE = 3, K_FOG = 4, K_NODE = 5;      // препятствия
-const K_DEFL = 6, K_TELE = 7, K_PBLOCK = 8, K_ACCEL = 9, K_SCAT = 10;              // инструменты игрока
-const TOOL_KIND = { defl: K_DEFL, tele: K_TELE, block: K_PBLOCK, accel: K_ACCEL, scat: K_SCAT };
+const K_DEFL = 6, K_TELE = 7, K_PBLOCK = 8, K_ACCEL = 9;                           // инструменты игрока
+const K_WHITE = 10;                                                                // ещё одно препятствие: белая дыра
+const TOOL_KIND = { defl: K_DEFL, tele: K_TELE, block: K_PBLOCK, accel: K_ACCEL };
 
 /* почему частица пропала */
 const R_REACH = 1, R_SAW = 2, R_HOLE = 3, R_LASER = 4, R_ABSORB = 5, R_FOG = 6, R_STALL = 7, R_FLOOR = 8, R_AGE = 9;
 /* события для картинки и звуков: ev(тип, x, y, a, b) */
-const EV_HIT = 1, EV_KILL = 2, EV_REACH = 3, EV_TELE = 4, EV_ACCEL = 5, EV_SCAT = 6, EV_DEFL = 7;
+const EV_HIT = 1, EV_KILL = 2, EV_REACH = 3, EV_TELE = 4, EV_ACCEL = 5, EV_DEFL = 7, EV_BURN = 8;
 
 const VMAX2 = VMAX * VMAX, STALL_V2 = STALL_V * STALL_V, PR2 = PR * PR;
-const HOLE_R2 = HOLE_R * HOLE_R;
+const HOLE_R2 = HOLE_R * HOLE_R, WHITE_R2 = WHITE_R * WHITE_R;
 
 /* ================= Мелочи ================= */
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 const cellX = i => (i % COLS) * CELL + CELL / 2;                  // центр клетки
 const cellY = i => GY0 + Math.floor(i / COLS) * CELL + CELL / 2;
 const idxOf = (c, r) => r * COLS + c;
+const teleCapFor = need => Math.max(3, Math.round(TELE_CAP_FRAC * need));   // сколько частиц выдержит пара порталов на уровне с таким порогом
 
 // случайные числа с зерном: один и тот же уровень собирается одинаково
 function makeRng(seed) {
@@ -105,14 +108,19 @@ function createWorld(def) {
     rot: new Uint8Array(n),
     port: new Int16Array(n).fill(-1),    // у связанного портала — клетка второго
     noBuild: new Uint8Array(n),          // сюда ничего ставить нельзя (под лучом)
-    beams: [], holes: [],
+    beams: [], holes: [], whites: [],
+    whiteA: def.whiteA > 0 ? def.whiteA : WHITE_A,
+    teleCap: def.teleCap > 0 ? def.teleCap : teleCapFor(def.need), teleUsed: 0,   // сколько частиц портал уже перенёс (на уровне с телепортом ёмкость задана заранее)
     N: def.N, need: def.need, half: def.half,
     parts: [], t: 0, steps: 0, emitted: 0, eacc: 0, emitRate: def.N / EMIT_TIME,
     cnt: new Int32Array(10),
     cx: LW / 2, ang: 0, rng: Math.random, ev: null
   };
   w.kind.set(def.cells);
-  for (let i = 0; i < n; i++) if (def.cells[i] === K_HOLE) w.holes.push({ x: cellX(i), y: cellY(i), i });
+  for (let i = 0; i < n; i++) {
+    if (def.cells[i] === K_HOLE) w.holes.push({ x: cellX(i), y: cellY(i), i });
+    else if (def.cells[i] === K_WHITE) w.whites.push({ x: cellX(i), y: cellY(i), i });
+  }
   for (const d of def.beams || []) {
     const a = Math.min(d.a, d.b), b = Math.max(d.a, d.b);
     const ca = a % COLS, ra = Math.floor(a / COLS), cb = b % COLS, rb = Math.floor(b / COLS);
@@ -263,6 +271,14 @@ function moveP(w, p, rng, pre) {
     ay += (dy / d + HOLE_SWIRL * dx / d) * a;
     drag += HOLE_DRAG * s * s;
   }
+  const wh = w.whites;                   // белые дыры: чистое отталкивание от центра, ничего не убивают
+  for (let i = 0; i < wh.length; i++) {
+    const dx = p.x - wh[i].x, dy = p.y - wh[i].y, d2 = dx * dx + dy * dy;
+    if (d2 >= WHITE_R2) continue;
+    const d = Math.sqrt(d2) + 1e-6, s = 1 - d / WHITE_R, a = w.whiteA * s * s / d;
+    ax += dx * a;
+    ay += dy * a;
+  }
   p.vx = (p.vx + ax * STEP) * (1 - drag * STEP);
   p.vy = (p.vy + ay * STEP) * (1 - drag * STEP);
   let s2 = p.vx * p.vx + p.vy * p.vy;
@@ -327,7 +343,7 @@ function moveP(w, p, rng, pre) {
       if (dx * dx + dy * dy < HOLE_K * HOLE_K) { if (ev) ev(EV_KILL, p.x, p.y, R_HOLE, Math.sqrt(p.vx * p.vx + p.vy * p.vy)); return R_HOLE; }
     } else if (k === K_TELE) {
       const j = w.port[ci];
-      if (j >= 0 && p.lock !== ci) {
+      if (j >= 0 && p.lock !== ci && (pre || w.teleUsed < w.teleCap)) {     // перегоревшие порталы частицы не замечают
         const cx = cellX(ci), cy = cellY(ci), dx = p.x - cx, dy = p.y - cy;
         if (dx * dx + dy * dy < TELE_R * TELE_R) {
           const a = (rng() - .5) * 2 * TELE_TURN, ca = Math.cos(a), sa = Math.sin(a);
@@ -339,25 +355,19 @@ function moveP(w, p, rng, pre) {
           p.lock = j;
           p.tj = .6;
           if (ev) ev(EV_TELE, cx, cy, tx, ty);
+          if (!pre && ++w.teleUsed >= w.teleCap && ev) ev(EV_BURN, cx, cy, tx, ty);   // последняя частица: пара перегорает
           p.jump = true;
         }
       }
     }
-    if (k === K_ACCEL || k === K_SCAT) {
+    if (k === K_ACCEL) {
       if (p.tr !== ci) {
         p.tr = ci;
-        if (k === K_ACCEL) {
-          p.vx *= ACCEL_K; p.vy *= ACCEL_K;
-          const q = p.vx * p.vx + p.vy * p.vy;
-          if (q > VMAX2) { const m = VMAX / Math.sqrt(q); p.vx *= m; p.vy *= m; }
-          p.bs = .7;
-          if (ev) ev(EV_ACCEL, p.x, p.y, 0, 0);
-        } else {
-          const a = (rng() - .5) * 2 * SCAT_ANG, ca = Math.cos(a), sa = Math.sin(a);
-          const vx = (p.vx * ca - p.vy * sa) * .97, vy = (p.vx * sa + p.vy * ca) * .97;
-          p.vx = vx; p.vy = vy;
-          if (ev) ev(EV_SCAT, p.x, p.y, a, 0);
-        }
+        p.vx *= ACCEL_K; p.vy *= ACCEL_K;
+        const q = p.vx * p.vx + p.vy * p.vy;
+        if (q > VMAX2) { const m = VMAX / Math.sqrt(q); p.vx *= m; p.vy *= m; }
+        p.bs = .7;
+        if (ev) ev(EV_ACCEL, p.x, p.y, 0, 0);
       }
     } else p.tr = -1;
   } else p.tr = -1;
@@ -406,7 +416,7 @@ function spawn(w) {
 
 function fire(w, cx, ang) {
   w.parts.length = 0;
-  w.t = 0; w.steps = 0; w.emitted = 0; w.eacc = 0;
+  w.t = 0; w.steps = 0; w.emitted = 0; w.eacc = 0; w.teleUsed = 0;
   w.cnt.fill(0);
   w.cx = clamp(cx, CANNON_MIN, CANNON_MAX);
   w.ang = clamp(ang, -AIM_MAX, AIM_MAX);
@@ -434,7 +444,7 @@ const isShotDone = w => w.emitted >= w.N && w.parts.length === 0;
 const stats = w => {
   let d = 0;
   for (let r = 2; r < 10; r++) d += w.cnt[r];
-  return { released: w.emitted, reached: w.cnt[R_REACH], destroyed: d };
+  return { released: w.emitted, reached: w.cnt[R_REACH], destroyed: d, teleported: w.teleUsed };
 };
 
 // выстрел целиком, без картинки (для проверок и генератора уровней)
@@ -473,11 +483,11 @@ function preview(w, cx, ang, maxSeconds) {
 /* ================= Выдача ================= */
 const api = {
   COLS, ROWS, CELL, LW, LH, GY0, GY1, CANNON_Y, BARREL, CANNON_MIN, CANNON_MAX, AIM_MAX, FINISH_Y, FLOOR_Y,
-  STEP, PR, G, V0, VMAX, SPREAD, EMIT_TIME, LIFE, SAW_R, NODE_R, BEAM_HALF, HOLE_R, HOLE_K, TELE_R, SCAT_ANG, ACCEL_K,
-  K_EMPTY, K_BLOCK, K_SAW, K_HOLE, K_FOG, K_NODE, K_DEFL, K_TELE, K_PBLOCK, K_ACCEL, K_SCAT, TOOL_KIND,
+  STEP, PR, G, V0, VMAX, SPREAD, EMIT_TIME, LIFE, SAW_R, NODE_R, BEAM_HALF, HOLE_R, HOLE_K, WHITE_R, WHITE_A, TELE_R, TELE_CAP_FRAC, ACCEL_K,
+  K_EMPTY, K_BLOCK, K_SAW, K_HOLE, K_FOG, K_NODE, K_DEFL, K_TELE, K_PBLOCK, K_ACCEL, K_WHITE, TOOL_KIND,
   R_REACH, R_SAW, R_HOLE, R_LASER, R_ABSORB, R_FOG, R_STALL, R_FLOOR, R_AGE,
-  EV_HIT, EV_KILL, EV_REACH, EV_TELE, EV_ACCEL, EV_SCAT, EV_DEFL,
-  TRI, cellX, cellY, idxOf, clamp, makeRng, createWorld, beamOn, beamSwitchIn,
+  EV_HIT, EV_KILL, EV_REACH, EV_TELE, EV_ACCEL, EV_DEFL, EV_BURN,
+  TRI, cellX, cellY, idxOf, clamp, makeRng, teleCapFor, createWorld, beamOn, beamSwitchIn,
   canPlace, placeTool, removeTool, linkPortals, clearTools,
   fire, step, isShotDone, stats, runShot, preview, muzzle, newParticle, moveP
 };

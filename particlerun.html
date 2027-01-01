@@ -118,9 +118,9 @@ addEventListener('error', function (e) {
 'use strict';
 
 /* ================= Настройки (можно менять) ================= */
-const { COLS, ROWS, CELL, LW, LH, GY0, GY1, CANNON_Y, CANNON_MIN, CANNON_MAX, AIM_MAX, FINISH_Y, STEP, BARREL, SAW_R, NODE_R, HOLE_R, HOLE_K, TELE_R } = RunSim;
+const { COLS, ROWS, CELL, LW, LH, GY0, GY1, CANNON_Y, CANNON_MIN, CANNON_MAX, AIM_MAX, FINISH_Y, STEP, BARREL, SAW_R, NODE_R, HOLE_R, HOLE_K, WHITE_R, TELE_R } = RunSim;
 const KB = RunSim.K_BLOCK, KS = RunSim.K_SAW, KH = RunSim.K_HOLE, KF = RunSim.K_FOG, KN = RunSim.K_NODE;
-const KD = RunSim.K_DEFL, KT = RunSim.K_TELE, KP = RunSim.K_PBLOCK, KA = RunSim.K_ACCEL, KC = RunSim.K_SCAT;
+const KD = RunSim.K_DEFL, KT = RunSim.K_TELE, KP = RunSim.K_PBLOCK, KA = RunSim.K_ACCEL, KW = RunSim.K_WHITE;
 const STEP_BUDGET = 10;                  // на физику за кадр не больше стольких мс
 const MAX_DPR = 2.5;
 const MAX_FX = 420;                      // потолок искр и вспышек
@@ -130,11 +130,13 @@ const TAP_SLOP = 12;                     // палец сдвинулся мен
 
 const TOOLS = {
   defl: { name: 'Дефлектор', info: 'Дефлектор отражает поток. Нажми на него на поле — повернётся.' },
-  tele: { name: 'Телепорт', info: 'Телепорт: пара порталов. Поставь оба — частицы влетают в один и вылетают из другого.' },
+  tele: { name: 'Телепорт', info: 'Телепорт: поставь оба портала.' },
   block: { name: 'Блок', info: 'Блок: частицы от него отскакивают.' },
-  accel: { name: 'Ускоритель', info: 'Ускоритель: разгоняет частицы в 1,5 раза — помогает пробить туман и чёрную дыру.' },
-  scat: { name: 'Разброс', info: 'Разброс: разбрасывает частицы веером.' }
+  accel: { name: 'Ускоритель', info: 'Ускоритель: разгоняет частицы в 1,5 раза — пробивает туман и ворота.' }
 };
+const partWord = n => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? 'частиц' : k === 1 ? 'частицу' : k >= 2 && k <= 4 ? 'частицы' : 'частиц'; };
+// подсказка при выборе инструмента; у телепорта — сколько частиц он выдержит на этом уровне
+const toolInfo = type => type === 'tele' && world ? TOOLS.tele.info + ' Выдержит ' + world.teleCap + ' ' + partWord(world.teleCap) + ', потом перегорит.' : TOOLS[type].info;
 const GCOL = { cyan: [90, 216, 255], teal: [90, 240, 215], blue: [140, 160, 255], gold: [255, 214, 102], pink: [255, 138, 216], white: [255, 255, 255], red: [255, 84, 104], orange: [255, 160, 64], violet: [176, 120, 255], green: [92, 227, 154] };
 const PCOL = ['cyan', 'teal', 'blue'];   // цвета обычных частиц
 
@@ -159,6 +161,7 @@ const sfx = {
   block() { if (audio.can('block', .09)) audio.play('hit', .13, jitter(.8, 1)); },
   hole() { if (audio.can('hole', .12)) audio.play('split', .14, jitter(.5, .62)); },
   tele() { if (audio.can('tele', .1)) audio.play('split', .22, jitter(1.1, 1.3)); },
+  burn() { if (audio.can('burn', .4)) audio.play('pop', .3, .55); },
   bounce() { if (audio.can('bounce', .1)) audio.play('boing', .15, jitter(.95, 1.2)); },
   goal() { if (audio.can('goal', .5)) audio.play('ding', .4, 1.5); },
   win() { if (audio.can('win', .5)) audio.play('win', .55); },
@@ -281,12 +284,91 @@ function makeFog() {
   return s.cv;
 }
 
+// чёрная дыра: тёмная воронка в середине (сетка там «проваливается»), фиолетовое свечение по краю
 function makeHaze() {
   const R = HOLE_R, s = newSprite(R * 2, R * 2), g = s.g;
-  const gr = g.createRadialGradient(0, 0, 8, 0, 0, R);
-  gr.addColorStop(0, 'rgba(120,70,230,.32)');
-  gr.addColorStop(.45, 'rgba(90,50,190,.11)');
+  const gr = g.createRadialGradient(0, 0, 4, 0, 0, R);
+  gr.addColorStop(0, 'rgba(0,0,0,.92)');
+  gr.addColorStop(.2, 'rgba(8,2,26,.7)');
+  gr.addColorStop(.38, 'rgba(70,36,170,.26)');
+  gr.addColorStop(.62, 'rgba(90,52,200,.10)');
   gr.addColorStop(1, 'rgba(70,40,160,0)');
+  g.fillStyle = gr;
+  g.fillRect(-R, -R, R * 2, R * 2);
+  return s.cv;
+}
+
+const DISC_R = 56, INNER_R = 26;
+const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+// цвет «температуры» диска: у горизонта белое золото, дальше розовый и фиолетовый
+function heat(k) {
+  return k < .35 ? mix3([255, 244, 214], [255, 160, 120], k / .35) : k < .7 ? mix3([255, 160, 120], [236, 110, 220], (k - .35) / .35) : mix3([236, 110, 220], [120, 90, 255], (k - .7) / .3);
+}
+// аккреционный диск: закрученные рукава (вращается против часовой, как и закрутка частиц)
+function makeDisc() {
+  const R = DISC_R, s = newSprite(R * 2, R * 2), g = s.g;
+  g.globalCompositeOperation = 'lighter';
+  g.lineCap = 'round';
+  const gr = g.createRadialGradient(0, 0, 10, 0, 0, R);
+  gr.addColorStop(0, 'rgba(255,214,170,.5)');
+  gr.addColorStop(.22, 'rgba(255,130,190,.22)');
+  gr.addColorStop(.6, 'rgba(130,86,255,.09)');
+  gr.addColorStop(1, 'rgba(90,60,220,0)');
+  g.fillStyle = gr;
+  g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.fill();
+  const arms = 4, seg = 34, r0 = 13, r1 = R - 6;
+  for (let a = 0; a < arms; a++) {
+    for (let i = 0; i < seg; i++) {
+      const k0 = i / seg, k1 = (i + 1) / seg;
+      const ra = r0 + (r1 - r0) * k0, rb = r0 + (r1 - r0) * k1;
+      const ta = a * 6.2832 / arms + 1.55 * Math.log(ra / r0), tb = a * 6.2832 / arms + 1.55 * Math.log(rb / r0);
+      const c = heat(k0), al = (.95 - .8 * k0) * (a % 2 ? .75 : 1);
+      g.strokeStyle = 'rgba(' + (c[0] | 0) + ',' + (c[1] | 0) + ',' + (c[2] | 0) + ',' + al + ')';
+      g.lineWidth = 3.4 - 2.5 * k0;
+      g.beginPath(); g.moveTo(Math.cos(ta) * ra, Math.sin(ta) * ra); g.lineTo(Math.cos(tb) * rb, Math.sin(tb) * rb); g.stroke();
+    }
+  }
+  return s.cv;
+}
+// внутренний горячий пояс: вращается быстрее
+function makeDiscIn() {
+  const R = INNER_R, s = newSprite(R * 2, R * 2), g = s.g;
+  g.globalCompositeOperation = 'lighter';
+  g.lineCap = 'round';
+  const gr = g.createRadialGradient(0, 0, 11, 0, 0, R);
+  gr.addColorStop(0, 'rgba(255,246,226,.0)');
+  gr.addColorStop(.16, 'rgba(255,236,200,.62)');
+  gr.addColorStop(.5, 'rgba(255,150,170,.2)');
+  gr.addColorStop(1, 'rgba(230,110,230,0)');
+  g.fillStyle = gr;
+  g.beginPath(); g.arc(0, 0, R, 0, 6.2832); g.fill();
+  for (let a = 0; a < 3; a++) {                         // яркие дуги — «горячие пятна» диска
+    const t0 = a * 2.0944 + .3, rr0 = 15.5 + a * 1.6;
+    g.lineWidth = 2.6 - a * .5; g.strokeStyle = 'rgba(255,250,232,' + (.95 - a * .2) + ')';
+    g.beginPath(); g.arc(0, 0, rr0, t0, t0 + 1.0 - a * .15); g.stroke();
+  }
+  return s.cv;
+}
+
+// белая дыра: тёплое свечение, которое расходится от центра, и ядро
+function makeWhiteHaze() {
+  const R = WHITE_R, s = newSprite(R * 2, R * 2), g = s.g;
+  const gr = g.createRadialGradient(0, 0, 4, 0, 0, R);
+  gr.addColorStop(0, 'rgba(255,248,226,.34)');
+  gr.addColorStop(.25, 'rgba(255,226,170,.16)');
+  gr.addColorStop(.6, 'rgba(255,214,150,.06)');
+  gr.addColorStop(1, 'rgba(255,200,130,0)');
+  g.fillStyle = gr;
+  g.fillRect(-R, -R, R * 2, R * 2);
+  return s.cv;
+}
+function makeWhiteCore() {
+  const R = 30, s = newSprite(R * 2, R * 2), g = s.g;
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, R);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(.16, 'rgba(255,250,235,.96)');
+  gr.addColorStop(.4, 'rgba(255,226,166,.42)');
+  gr.addColorStop(1, 'rgba(255,200,120,0)');
   g.fillStyle = gr;
   g.fillRect(-R, -R, R * 2, R * 2);
   return s.cv;
@@ -309,12 +391,81 @@ function makeTile(light, dark, edge) {
 }
 
 function makeSprites() {
-  sprites = { glow: {}, saw: makeSaw(), fog: makeFog(), haze: makeHaze(),
+  sprites = { glow: {}, saw: makeSaw(), fog: makeFog(), haze: makeHaze(), disc: makeDisc(), discIn: makeDiscIn(), whiteHaze: makeWhiteHaze(), whiteCore: makeWhiteCore(),
     steel: makeTile('#9aa3c0', '#4b5273', '#2b3050'), teal: makeTile('#6ff2e0', '#20a8b8', '#0e5866') };
   for (const k in GCOL) sprites.glow[k] = makeGlow(GCOL[k], 9);
 }
 
+/* ---- искривлённое пространство ----
+   Чёрные дыры стягивают сетку и пыль к себе, белые — выталкивают. Фон не меняется во время уровня, поэтому
+   искривлённая сетка (и мелкая «линза» вокруг каждой дыры) рисуется один раз при старте уровня, а не каждый кадр. */
+const WARP_R = 118, WARP_PULL = .78, WARP_PUSH = .9;
+let warpHs = [];                         // дыры, искривляющие фон: {x, y, sg} (sg 1 — чёрная тянет, −1 — белая толкает)
+function setWarp() {
+  warpHs = [];
+  if (!world) return;
+  for (const h of world.holes) warpHs.push({ x: h.x, y: h.y, sg: 1 });
+  for (const h of world.whites) warpHs.push({ x: h.x, y: h.y, sg: -1 });
+}
+const wp = [0, 0];
+function warpPt(x, y) {                  // куда сдвинется точка; результат — в wp
+  let dx = 0, dy = 0;
+  for (let i = 0; i < warpHs.length; i++) {
+    const h = warpHs[i], ex = h.x - x, ey = h.y - y, d2 = ex * ex + ey * ey;
+    if (d2 >= WARP_R * WARP_R) continue;
+    const k = 1 - Math.sqrt(d2) / WARP_R, f = (h.sg > 0 ? WARP_PULL : -WARP_PUSH) * k * k;
+    dx += ex * f; dy += ey * f;
+  }
+  wp[0] = x + dx; wp[1] = y + dy;
+}
+function warpedLine(g, x0, y0, x1, y1) {
+  const n = warpHs.length ? Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 5)) : 1;
+  for (let k = 0; k <= n; k++) {
+    warpPt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n);
+    if (k === 0) g.moveTo(wp[0], wp[1]); else g.lineTo(wp[0], wp[1]);
+  }
+}
+// мелкая сетка вокруг каждой дыры: у чёрной сходится к центру, у белой расходится; чем дальше от дыры, тем бледнее
+function bakeMesh(g) {
+  const B = 5, SP = 8, SM = 5, R = WARP_R, paths = [[], []];
+  for (let t = 0; t < 2; t++) for (let b = 0; b < B; b++) paths[t].push(new Path2D());
+  for (const h of warpHs) {
+    const P = paths[h.sg > 0 ? 0 : 1];
+    for (let pass = 0; pass < 2; pass++) {
+      const c0 = pass ? h.y : h.x;
+      for (let q = Math.ceil((c0 - R) / SP) * SP; q <= c0 + R; q += SP) {
+        const off = q - c0, half = Math.sqrt(Math.max(0, R * R - off * off));
+        if (half < SM) continue;
+        let px = 0, py = 0, has = false;
+        for (let m = -half; m <= half + .01; m += SM) {
+          warpPt(pass ? h.x + m : q, pass ? q : h.y + m);
+          const wx = wp[0], wy = wp[1];
+          if (has) {
+            const mx = pass ? h.x + m - SM / 2 : q, my = pass ? q : h.y + m - SM / 2;
+            const w = 1 - Math.hypot(mx - h.x, my - h.y) / R;
+            if (w > 0) { const b = Math.min(B - 1, Math.floor(w * B)); P[b].moveTo(px, py); P[b].lineTo(wx, wy); }
+          }
+          px = wx; py = wy; has = true;
+        }
+      }
+    }
+  }
+  g.save();
+  g.beginPath(); g.rect(0, GY0, LW, GY1 - GY0); g.clip();
+  g.globalCompositeOperation = 'lighter';
+  g.lineWidth = .7;
+  for (let t = 0; t < 2; t++) {
+    for (let b = 0; b < B; b++) {
+      const a = .46 * Math.pow((b + .5) / B, 1.25);
+      g.strokeStyle = t === 0 ? 'rgba(160,126,255,' + a + ')' : 'rgba(255,228,176,' + a + ')';
+      g.stroke(paths[t][b]);
+    }
+  }
+  g.restore();
+}
+
 function makeBackground() {
+  setWarp();
   bg = document.createElement('canvas');
   bg.width = canvas.width; bg.height = canvas.height;
   const g = bg.getContext('2d');
@@ -334,16 +485,29 @@ function makeBackground() {
   g.strokeStyle = 'rgba(110,135,255,.11)';
   g.lineWidth = .8;
   g.beginPath();
-  for (let c = 0; c <= COLS; c++) { g.moveTo(c * CELL, GY0); g.lineTo(c * CELL, GY1); }
-  for (let r = 0; r <= ROWS; r++) { g.moveTo(0, GY0 + r * CELL); g.lineTo(LW, GY0 + r * CELL); }
+  for (let c = 0; c <= COLS; c++) warpedLine(g, c * CELL, GY0, c * CELL, GY1);
+  for (let r = 0; r <= ROWS; r++) warpedLine(g, 0, GY0 + r * CELL, LW, GY0 + r * CELL);
   g.stroke();
+  if (warpHs.length) bakeMesh(g);
   g.fillStyle = 'rgba(150,175,255,.3)';                 // точки в узлах сетки
-  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) g.fillRect(c * CELL - .7, GY0 + r * CELL - .7, 1.4, 1.4);
-  let s = 7;                                            // немного «космической пыли»
-  const rand = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let r = 0; r <= ROWS; r++) for (let c = 0; c <= COLS; c++) { warpPt(c * CELL, GY0 + r * CELL); g.fillRect(wp[0] - .7, wp[1] - .7, 1.4, 1.4); }
+  let sd = 7;                                           // немного «космической пыли»
+  const rand = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 46; i++) {
     g.fillStyle = 'rgba(190,205,255,' + (.06 + rand() * .16) + ')';
-    g.fillRect(rand() * LW, rand() * LH, .9, .9);
+    const x = rand() * LW, y = rand() * LH;
+    warpPt(x, y);
+    g.fillRect(wp[0], wp[1], .9, .9);
+  }
+  for (const h of warpHs) {                             // звёзды, стянутые к чёрной дыре
+    if (h.sg < 0) continue;
+    for (let i = 0; i < 34; i++) {
+      const r = 8 + Math.sqrt(rand()) * (WARP_R - 8), a = rand() * 6.2832;
+      warpPt(h.x + Math.cos(a) * r, h.y + Math.sin(a) * r);
+      g.fillStyle = 'rgba(210,200,255,' + (.25 + rand() * .45) + ')';
+      const sz = 1 + rand() * .7;
+      if (wp[0] > 0 && wp[0] < LW && wp[1] > GY0 && wp[1] < GY1) g.fillRect(wp[0] - sz / 2, wp[1] - sz / 2, sz, sz);
+    }
   }
 }
 
@@ -399,6 +563,7 @@ function startLevel(level, seed) {
   goalMet = false; reachStreak = 0; resultT = 0; lastRes = null; hintT = 0;
   pvDirty = true;
   buildLists();
+  if (sprites) makeBackground();                                         // сетка искривлена вокруг дыр этого уровня
   banner = { title: 'Уровень ' + level, sub: def.title, need: def.need, age: 0, life: BANNER_TIME };
   $('result').classList.add('hidden');
   save.game = { level, seed };
@@ -552,7 +717,7 @@ function onSlot(i) {
   else {
     if (s.cells.indexOf(-1) < 0) for (const c of s.cells.slice()) liftTool(i, c);   // уже стоит — снимаем с поля и берём в руку
     armed = i;
-    toast(TOOLS[s.type].info, 3600);
+    toast(toolInfo(s.type), 4200);
   }
   renderDock();
 }
@@ -568,7 +733,8 @@ function setMode(m) {
 
 /* ================= Значки инструментов ================= */
 // всё рисуется в клетке 40×40 с началом в левом верхнем углу; g — любой контекст с нужным масштабом
-function drawTool(g, type, rot, t, side) {
+// extra (только у телепорта): {frac — сколько ёмкости осталось (0…1), dead — перегорел, ring:false — без кольца ёмкости (значок в лотке)}
+function drawTool(g, type, rot, t, side, extra) {
   g.lineJoin = 'round'; g.lineCap = 'round';
   if (type === 'defl') {
     const T = RunSim.TRI[rot];
@@ -581,12 +747,22 @@ function drawTool(g, type, rot, t, side) {
     g.fillStyle = 'rgba(255,255,255,' + (.9 - Math.abs(k - .5)) + ')';
     g.beginPath(); g.arc(x, y, 1.9, 0, 6.2832); g.fill();
   } else if (type === 'tele') {
-    const c = side === 1 ? GCOL.pink : GCOL.cyan, a0 = t * 2.2 * (side === 1 ? -1 : 1);
-    g.fillStyle = rgba(c, .16); g.beginPath(); g.arc(20, 20, TELE_R, 0, 6.2832); g.fill();
-    g.lineWidth = 2.2; g.strokeStyle = rgba(c, .95); g.beginPath(); g.arc(20, 20, TELE_R - 1, 0, 6.2832); g.stroke();
-    g.lineWidth = 2.6; g.strokeStyle = rgba(c, .8);
-    for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(20, 20, 10.5, a0 + k * 2.0944, a0 + k * 2.0944 + 1.2); g.stroke(); }
-    g.fillStyle = '#ffffff'; g.font = '900 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const ex = extra || {}, dead = !!ex.dead, frac = ex.frac === undefined ? 1 : ex.frac;
+    const c = dead ? [128, 138, 168] : side === 1 ? GCOL.pink : GCOL.cyan, a0 = dead ? 0 : t * 2.2 * (side === 1 ? -1 : 1);
+    g.fillStyle = rgba(c, dead ? .1 : .16); g.beginPath(); g.arc(20, 20, TELE_R, 0, 6.2832); g.fill();
+    g.lineWidth = 2.2; g.strokeStyle = rgba(c, dead ? .55 : .95); g.beginPath(); g.arc(20, 20, TELE_R - 1, 0, 6.2832); g.stroke();
+    g.lineWidth = 2.6; g.strokeStyle = rgba(c, dead ? .35 : .8);
+    for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(20, 20, 10.5, a0 + k * 2.0944, a0 + k * 2.0944 + (dead ? .7 : 1.2)); g.stroke(); }
+    if (ex.ring !== false) {                                              // кольцо ёмкости: убывает, пока портал переносит частицы
+      g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.13)';
+      g.beginPath(); g.arc(20, 20, 19, 0, 6.2832); g.stroke();
+      if (frac > 0) { g.strokeStyle = rgba(c, .95); g.beginPath(); g.arc(20, 20, 19, -1.5708, -1.5708 + 6.2832 * frac); g.stroke(); }
+    }
+    if (dead) {                                                           // трещины: портал перегорел
+      g.lineWidth = 2; g.strokeStyle = 'rgba(255,110,120,.85)';
+      g.beginPath(); g.moveTo(13.5, 13.5); g.lineTo(18.5, 19); g.lineTo(16, 24.5); g.moveTo(26.5, 26.5); g.lineTo(22, 21); g.stroke();
+    }
+    g.fillStyle = dead ? 'rgba(200,208,230,.7)' : '#ffffff'; g.font = '900 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(side === 1 ? 'B' : 'A', 20, 20.5);
   } else if (type === 'block') {
     g.drawImage(sprites.teal, -1, -1, CELL + 2, CELL + 2);
@@ -596,16 +772,6 @@ function drawTool(g, type, rot, t, side) {
     g.lineWidth = 1.6; g.strokeStyle = 'rgba(92,227,154,.75)'; g.stroke();
     g.beginPath(); g.moveTo(23, 5); g.lineTo(10, 23); g.lineTo(19, 23); g.lineTo(16, 36); g.lineTo(30, 16); g.lineTo(21, 16); g.closePath();
     g.fillStyle = '#d8ffe9'; g.fill(); g.lineWidth = 1.4; g.strokeStyle = '#5ce39a'; g.stroke();
-  } else if (type === 'scat') {
-    const c = GCOL.pink;
-    g.fillStyle = 'rgba(255,138,216,.12)'; rr(g, 3, 3, 34, 34, 8); g.fill();
-    g.lineWidth = 1.6; g.strokeStyle = 'rgba(255,138,216,.7)'; g.stroke();
-    g.lineWidth = 2.2; g.strokeStyle = rgba(c, .95);
-    for (let i = 0; i < 8; i++) {
-      const a = i * .7854 + t * .6;
-      g.beginPath(); g.moveTo(20 + Math.cos(a) * 5, 20 + Math.sin(a) * 5); g.lineTo(20 + Math.cos(a) * 13, 20 + Math.sin(a) * 13); g.stroke();
-    }
-    g.fillStyle = '#fff'; g.beginPath(); g.arc(20, 20, 3.2, 0, 6.2832); g.fill();
   }
 }
 
@@ -618,8 +784,14 @@ function drawIcon(i) {
   g.clearRect(0, 0, cv.width, cv.height);
   g.setTransform(k, 0, 0, k, 0, 0);
   if (s.type === 'tele') {
-    g.save(); g.translate(-.7, 14.3); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 0); g.restore();
-    g.save(); g.translate(14.3, -.7); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 1); g.restore();
+    g.save(); g.translate(-.7, 14.3); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 0, { ring: false }); g.restore();
+    g.save(); g.translate(14.3, -.7); g.scale(.66, .66); drawTool(g, 'tele', 0, .6, 1, { ring: false }); g.restore();
+    if (world) {                                                         // сколько частиц выдержит пара
+      const txt = '×' + world.teleCap;
+      g.font = '900 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+      g.lineWidth = 3.2; g.strokeStyle = 'rgba(8,10,30,.95)'; g.strokeText(txt, 30, 34);
+      g.fillStyle = '#ffe9a8'; g.fillText(txt, 30, 34);
+    }
   } else drawTool(g, s.type, s.rot, .6, 0);
 }
 function drawAllIcons() { for (let i = 0; i < slots.length; i++) drawIcon(i); }
@@ -709,8 +881,12 @@ function onSim(type, x, y, a, b) {
     case RunSim.EV_ACCEL:
       if (!lowQ || Math.random() < .5) flash(x, y, 10, .22, 'green');
       break;
-    case RunSim.EV_SCAT:
-      if (Math.random() < .5) burst(x, y, 2, 40, 100, 'pink', .3);
+    case RunSim.EV_BURN:                                                 // пара порталов перегорела
+      burst(x, y, 9, 40, 140, 'orange', .55); burst(a, b, 9, 40, 140, 'orange', .55);
+      ring(x, y, 6, 34, .45, 'red', 2.2); ring(a, b, 6, 34, .45, 'red', 2.2);
+      flash(x, y, 14, .3, 'orange'); flash(a, b, 14, .3, 'orange');
+      sfx.burn();
+      toast('Телепорт перегорел', 1800);
       break;
     case RunSim.EV_DEFL:
       flash(x, y, 8, .16, 'white');
@@ -762,29 +938,89 @@ function drawFog() {
   ctx.globalAlpha = 1;
 }
 
+// чёрные дыры: воронка, втягивающиеся кольца, закрученный диск (против часовой — так же, как закручивает частицы), фотонное кольцо и чёрный круг
 function drawHoles() {
-  for (const i of lists.holes) {
-    const cx = RunSim.cellX(i), cy = RunSim.cellY(i);
-    ctx.drawImage(sprites.haze, cx - HOLE_R, cy - HOLE_R, HOLE_R * 2, HOLE_R * 2);   // зона притяжения
+  const hs = world.holes;
+  for (let n = 0; n < hs.length; n++) {
+    const cx = hs[n].x, cy = hs[n].y;
+    ctx.drawImage(sprites.haze, cx - HOLE_R, cy - HOLE_R, HOLE_R * 2, HOLE_R * 2);
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
-    for (let k = 0; k < 3; k++) {                     // кольца «линзы» стягиваются к центру
-      const ph = (time * .5 + k / 3 + i * .13) % 1, r = 44 - 32 * ph;
-      ctx.strokeStyle = 'rgba(170,125,255,' + (.28 * Math.sin(ph * 3.1416)) + ')';
-      ctx.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) {                     // кольца стягиваются к центру: пространство «стекает» в дыру
+      const ph = (time * .45 + k / 3 + n * .13) % 1, r = 70 - 56 * ph;
+      ctx.strokeStyle = 'rgba(170,130,255,' + (.34 * Math.sin(ph * 3.1416)) + ')';
+      ctx.lineWidth = 1.7 - ph;
       ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.2832); ctx.stroke();
     }
-    for (let k = 0; k < 4; k++) {                     // диск, закрученный вокруг дыры
-      const a = time * (2.4 - k * .35) + k * 1.9, r = 13 + k * 2.6;
-      ctx.strokeStyle = k === 0 ? 'rgba(255,240,255,.9)' : 'rgba(190,140,255,' + (.75 - k * .14) + ')';
-      ctx.lineWidth = 2.2 - k * .25;
-      ctx.beginPath(); ctx.arc(cx, cy, r, a, a + 2.1 - k * .3); ctx.stroke();
+    ctx.save();
+    ctx.translate(cx, cy); ctx.rotate(-time * 1.15 + n * 1.3);
+    ctx.drawImage(sprites.disc, -DISC_R, -DISC_R, DISC_R * 2, DISC_R * 2);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(cx, cy); ctx.rotate(-time * 2.9 + n * 2.1);
+    ctx.drawImage(sprites.discIn, -INNER_R, -INNER_R, INNER_R * 2, INNER_R * 2);
+    ctx.restore();
+    const dots = lowQ ? 6 : 14;
+    for (let k = 0; k < dots; k++) {                  // вещество по спирали падает внутрь: чем ближе, тем быстрее и ярче
+      const ph = (time * .22 + k / dots + n * .31) % 1, r = 50 - 36 * ph * ph, a = -ph * 5.2 - k * 6.2832 / dots * 3 - time * .7 + n;
+      const al = Math.sin(ph * 3.1416) * .95, sz = 3.4 + 2.4 * ph;
+      ctx.globalAlpha = al;
+      ctx.drawImage(sprites.glow[ph > .6 ? 'white' : ph > .3 ? 'pink' : 'violet'], cx + Math.cos(a) * r - sz, cy + Math.sin(a) * r - sz, sz * 2, sz * 2);
     }
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#000';
+    ctx.fillStyle = '#000';                           // горизонт событий
     ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 2, 0, 6.2832); ctx.fill();
-    ctx.strokeStyle = 'rgba(235,215,255,.85)'; ctx.lineWidth = 1.4;
+    ctx.globalCompositeOperation = 'lighter';         // фотонное кольцо: свет, который успел обогнуть дыру
+    const fl = .9 + .1 * Math.sin(time * 5 + n);
+    ctx.strokeStyle = 'rgba(190,150,255,' + .16 * fl + ')'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 3, 0, 6.2832); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,214,236,' + .42 * fl + ')'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 2.4, 0, 6.2832); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,' + .95 * fl + ')'; ctx.lineWidth = 1.3;
     ctx.beginPath(); ctx.arc(cx, cy, HOLE_K + 2, 0, 6.2832); ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+  }
+}
+
+// белые дыры: яркое ядро, лучи и волны, которые расходятся от центра (отталкивают всё вокруг)
+function drawWhites() {
+  const ws = world.whites;
+  if (!ws.length) return;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  for (let n = 0; n < ws.length; n++) {
+    const cx = ws[n].x, cy = ws[n].y, pulse = .5 + .5 * Math.sin(time * 3.2 + n * 1.7);
+    ctx.drawImage(sprites.whiteHaze, cx - WHITE_R, cy - WHITE_R, WHITE_R * 2, WHITE_R * 2);
+    for (let k = 0; k < 3; k++) {                     // волны уходят от дыры
+      const ph = (time * .42 + k / 3 + n * .21) % 1, r = 14 + (WHITE_R - 18) * ph;
+      ctx.strokeStyle = 'rgba(255,236,196,' + (.5 * (1 - ph) * (1 - ph)) + ')';
+      ctx.lineWidth = 2.4 - 1.6 * ph;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.2832); ctx.stroke();
+    }
+    const rays = lowQ ? 8 : 14;
+    for (let k = 0; k < rays; k++) {                  // лучи медленно вращаются, длина «дышит»
+      const a = time * .45 * (n % 2 ? 1 : -1) + k * 6.2832 / rays + n, len = 16 + 22 * (.5 + .5 * Math.sin(time * 2.1 + k * 2.3 + n));
+      const c = Math.cos(a), sn = Math.sin(a);
+      ctx.strokeStyle = 'rgba(255,240,206,' + (.5 + .3 * pulse) + ')'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(cx + c * 9, cy + sn * 9); ctx.lineTo(cx + c * (9 + len), cy + sn * (9 + len)); ctx.stroke();
+    }
+    const sp = lowQ ? 6 : 12;
+    for (let k = 0; k < sp; k++) {                    // искры вылетают наружу
+      const ph = (time * .5 + k / sp + n * .37) % 1, r = 12 + (WHITE_R - 22) * ph, a = k * 6.2832 / sp + n * 2 + Math.sin(time + k) * .12;
+      const sz = 4.2 * (1 - ph) + 1.2;
+      ctx.globalAlpha = (1 - ph) * .95;
+      ctx.drawImage(sprites.glow.white, cx + Math.cos(a) * r - sz, cy + Math.sin(a) * r - sz, sz * 2, sz * 2);
+    }
+    ctx.globalAlpha = 1;
+    const cr = 24 + 5 * pulse;
+    ctx.drawImage(sprites.whiteCore, cx - cr, cy - cr, cr * 2, cr * 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  for (let n = 0; n < ws.length; n++) {
+    const pulse = .5 + .5 * Math.sin(time * 3.2 + n * 1.7);
+    ctx.fillStyle = '#fffdf4';
+    ctx.beginPath(); ctx.arc(ws[n].x, ws[n].y, 5.4 + 1.3 * pulse, 0, 6.2832); ctx.fill();
   }
 }
 
@@ -857,7 +1093,8 @@ function drawFieldTools() {
       if (cell < 0) continue;
       ctx.save();
       ctx.translate((cell % COLS) * CELL, GY0 + Math.floor(cell / COLS) * CELL);
-      drawTool(ctx, s.type, s.rot, time, k);
+      const tex = s.type === 'tele' ? { frac: Math.max(0, 1 - world.teleUsed / world.teleCap), dead: world.teleUsed >= world.teleCap } : null;
+      drawTool(ctx, s.type, s.rot, time, k, tex);
       ctx.restore();
     }
   }
@@ -1045,6 +1282,7 @@ function draw() {
   drawFinish();
   drawFog();
   drawHoles();
+  drawWhites();
   drawBeams();
   drawSolids();
   drawFieldTools();

@@ -2,22 +2,27 @@
 /* ============================================================
    runlevels.js — генератор уровней Particle Run. Зависит от runsim.js (в браузере он уже загружен).
    Каждый уровень собирается из «заслонов», которые нельзя пройти без нужного инструмента:
-     лазерная стена → телепорт,  туман → ускоритель,  ворота между чёрными дырами → ускоритель,  серпантин из двух стен → два дефлектора.
-   Вокруг — «налоги» (ритмичный лазер, ряд пил) и «ловушки» (пилы, блоки, туман, дыры, лазеры в стороне от полосы).
+     туман → ускоритель,  ворота между чёрными дырами → ускоритель,  ворота между белыми дырами → ускоритель,  серпантин из двух стен → два дефлектора.
+   Вокруг — «налоги» (ритмичный лазер, ряд пил) и «ловушки» (пилы, блоки, туман, чёрные и белые дыры, лазеры в стороне от полосы).
    Инструменты выдаются под заслоны (всего 3), а порог прохождения — доля от того, сколько частиц доводит ПРОВЕРЕННОЕ решение:
    генератор сам разыгрывает выстрел по эталонной расстановке и отбраковывает уровни, которые не проходятся.
+   Телепорт — большая редкость и никогда не ключ: он попадает в лоток примерно на каждом пятнадцатом уровне, выдерживает лишь долю нужного числа частиц
+   (потом перегорает), и генератор проверяет, что «поставить в начале и в конце» уровень не проходит.
    Один и тот же (уровень, зерно) всегда даёт один и тот же уровень.
    ============================================================ */
 (function (root) {
 
 const S = root.RunSim || require('./runsim.js');
-const { COLS, ROWS, CELL, LW, GY0, K_BLOCK, K_SAW, K_HOLE, K_FOG, K_NODE } = S;
+const { COLS, ROWS, CELL, LW, GY0, K_BLOCK, K_SAW, K_HOLE, K_FOG, K_NODE, K_WHITE } = S;
 
 /* ================= Настройки (можно менять) ================= */
 const N_BASE = 150, N_STEP = 3, N_MAX = 240;      // сколько частиц в потоке: растёт с уровнем
 const FAC_BASE = .35, FAC_STEP = .015, FAC_MAX = .65;   // какая доля от результата эталона нужна для прохождения
 const MIN_REF = .30;                              // эталон, который доводит меньше трети потока, — уровень не годится
 const MAX_ATTEMPTS = 28;
+const TELE_CHANCE = .06, TELE_MIN_LEVEL = 6;      // телепорт: шанс попасть в лоток на уровне и самый ранний уровень
+const TELE_SHORTCUT_MAX = .85;                    // «телепорт в начале и в конце» не должен доводить больше этой доли порога
+const WHITE_KAPPA = 1.4;                          // высота перевала белых ворот относительно энергии частицы (без ускорителя не пройти, с ускорителем — да)
 
 /* ================= Мелочи ================= */
 const clamp = S.clamp;
@@ -36,8 +41,13 @@ const rowY = r => GY0 + r * CELL + CELL / 2;
 const colOf = x => clamp(Math.floor(x / CELL), 0, COLS - 1);
 const hash = (a, b) => (Math.imul(a ^ 0x9E3779B9, 0x85EBCA6B) ^ Math.imul(b + 0x7F4A7C15, 0xC2B2AE35)) >>> 0;
 
-const ALL_TOOLS = ['defl', 'tele', 'block', 'accel', 'scat'];
-const TITLES = { laser: 'Лазерный заслон', fog: 'Туманный пояс', hole: 'Чёрные ворота', serp: 'Серпантин', warm: 'Разминка' };
+const ALL_TOOLS = ['defl', 'tele', 'block', 'accel'];
+const FILLERS = ['defl', 'block', 'accel'];        // что добавляется в лоток «для компании» (телепорт — только по жребию)
+const BARRIERS = ['fog', 'hole', 'white'];         // заслоны, которые проходятся ускорителем
+// какие сочетания заслонов реально проходятся (туман вместе с чёрными воротами съедает всю скорость — такой пары нет)
+const PAIRS = [['fog', 'white'], ['hole', 'white']];
+const COMBOS = [['fog', 'white'], ['fog', 'white'], ['hole', 'white'], ['hole', 'white'], ['fog'], ['hole'], ['hole'], ['white']];
+const TITLES = { fog: 'Туманный пояс', hole: 'Чёрные ворота', white: 'Белые ворота', serp: 'Серпантин', warm: 'Разминка' };
 
 /* ================= Параметры уровня ================= */
 const countFor = level => Math.min(N_MAX, N_BASE + N_STEP * (level - 1));
@@ -48,17 +58,16 @@ const decoysFor = level => Math.min(16, Math.round(3 + .6 * level));
 // какие заслоны и налоги будут на уровне
 function plan(level, rng) {
   let keys = [];
-  if (level === 2) keys = [pick(rng, ['laser', 'fog'])];
-  else if (level === 3) keys = [pick(rng, ['laser', 'fog', 'hole'])];
+  if (level === 2) keys = ['fog'];
+  else if (level === 3) keys = [pick(rng, BARRIERS)];
   else if (level >= 4) {
     if (rng() < (level < 8 ? .25 : .3)) keys = ['serp'];
-    else {
-      const n = level < 6 ? (rng() < .5 ? 1 : 2) : level < 12 ? 2 : (rng() < .5 ? 2 : 3);
-      keys = shuffle(rng, ['laser', 'fog', 'hole']).slice(0, n);
-    }
+    else if (level < 6) keys = rng() < .5 ? [pick(rng, BARRIERS)] : pick(rng, PAIRS).slice();
+    else keys = pick(rng, COMBOS).slice();
+    if (keys.length > 1 && rng() < .5) keys.reverse();
   }
   const taxes = [];
-  if (level >= 3 && rng() < Math.min(.75, .15 + .05 * level)) taxes.push('pulse');
+  if (level >= 3 && keys.indexOf('serp') < 0 && rng() < Math.min(.75, .15 + .05 * level)) taxes.push('pulse');
   if (level >= 5 && keys.indexOf('serp') < 0 && rng() < Math.min(.6, .05 * level)) taxes.push('saws');
   return { keys, taxes };
 }
@@ -118,6 +127,26 @@ function solveLane(anchors, rng, slant) {
   return { cx: colX(col), ang: 0, x: () => colX(col) };
 }
 
+// энергия частицы (v²/2) на высоте центра каждого ряда, если лететь по выбранной полосе без препятствий
+function laneKE(cx, ang) {
+  const w = freeWorld(), m = S.muzzle(cx, ang), half = () => .5;
+  const p = S.newParticle(m[0], m[1], Math.sin(ang) * S.V0, -Math.cos(ang) * S.V0, 1, 0);
+  const ke = new Array(ROWS).fill(0);
+  let r = ROWS - 1;
+  for (let i = 0; i < 1500 && r >= 0; i++) {
+    if (S.moveP(w, p, half, true)) break;
+    while (r >= 0 && p.y <= rowY(r)) { ke[r] = (p.vx * p.vx + p.vy * p.vy) / 2; r--; }
+  }
+  for (let k = ROWS - 1; k >= 0; k--) if (!ke[k]) ke[k] = ke[k + 1] || 30000;     // на всякий случай
+  return ke;
+}
+
+// сила белых дыр так, чтобы перевал между двумя дырами (по 40 единиц от середины ворот) был в WHITE_KAPPA раз выше энергии частицы
+function whiteStrength(ke) {
+  const R = S.WHITE_R;
+  return WHITE_KAPPA * ke / (2 * (R / 3) * Math.pow(1 - 40 / R, 3));
+}
+
 /* ================= Сборка уровня ================= */
 function newGrid() {
   return { cells: new Uint8Array(COLS * ROWS), occ: new Uint8Array(COLS * ROWS), beams: [], place: [] };
@@ -137,9 +166,9 @@ function addWallLaser(g, r, mode, phase) {
 
 // высота заслона в рядах и допустимые верхние ряды начала
 const SHAPE = {
-  laser: { h: 3, lo: 0, hi: 9 },
   fog: { h: 4, lo: 0, hi: 8 },
-  hole: { h: 3, lo: 0, hi: 9 },
+  hole: { h: 3, lo: 4, hi: 9 },                    // чёрные ворота выше четвёртого ряда съедают слишком много скорости
+  white: { h: 4, lo: 0, hi: 8 },
   pulse: { h: 1, lo: 1, hi: 10 },
   saws: { h: 1, lo: 1, hi: 10 }
 };
@@ -165,9 +194,9 @@ function allocate(items, rng) {
 // якоря полосы по заслонам: ряды, где центр пути должен совпасть с центром клетки
 function anchorsFor(rows, keys, taxes) {
   const a = [];
-  if (rows.laser !== undefined) { const r = rows.laser + 1; a.push({ row: r + 1, tol: 11 }, { row: r - 1, tol: 14 }); }
   if (rows.fog !== undefined) a.push({ row: rows.fog + 3, tol: 13 });
   if (rows.hole !== undefined) a.push({ row: rows.hole, tol: 6 }, { row: rows.hole + 2, tol: 13 });
+  if (rows.white !== undefined) a.push({ row: rows.white, tol: 6 }, { row: rows.white + 3, tol: 13 });
   if (rows.saws !== undefined) a.push({ row: rows.saws, tol: 6 });
   a.sort((p, q) => q.row - p.row);
   return a;
@@ -175,13 +204,6 @@ function anchorsFor(rows, keys, taxes) {
 
 function buildBarriers(g, rows, lane, rng, half) {
   const col = r => colOf(lane.x(r));
-  if (rows.laser !== undefined) {
-    const r = rows.laser + 1;                                          // ряд луча
-    addWallLaser(g, r, 0, 0);
-    const A = ix(col(r + 1), r + 1), B = ix(col(r - 1), r - 1);
-    g.occ[A] = g.occ[B] = 1;
-    g.place.push({ tool: 'tele', cells: [A, B] });
-  }
   if (rows.fog !== undefined) {
     for (let r = rows.fog; r < rows.fog + 3; r++) fillRow(g, r, K_FOG);
     const A = ix(col(rows.fog + 3), rows.fog + 3);
@@ -196,6 +218,15 @@ function buildBarriers(g, rows, lane, rng, half) {
     g.occ[ix(gc, r)] = 1; g.occ[A] = 1;
     g.place.push({ tool: 'accel', cells: [A] });
     g.gate = ix(gc, r);
+  }
+  if (rows.white !== undefined) {                                      // ворота между двумя белыми дырами: перевал, который берёт только разогнанная частица
+    const r = rows.white, gc = clamp(col(r), 1, COLS - 2);
+    fillRow(g, r, K_BLOCK);
+    g.cells[ix(gc - 1, r)] = K_WHITE; g.cells[ix(gc + 1, r)] = K_WHITE; g.cells[ix(gc, r)] = 0;
+    const A = ix(col(r + 3), r + 3);                                   // ускоритель — за пределами поля дыр
+    g.occ[ix(gc, r)] = 1; g.occ[A] = 1;
+    g.place.push({ tool: 'accel', cells: [A] });
+    g.whiteRow = r;
   }
   if (rows.pulse !== undefined) addWallLaser(g, rows.pulse, 1, rng() * 2 * half);
   if (rows.saws !== undefined) {
@@ -236,7 +267,7 @@ function addDecoys(g, count, laneX, level, rng, serp) {
   const kinds = ['saw', 'saw', 'saw', 'block', 'block', 'block'];
   if (level >= 2) kinds.push('fog', 'fog');
   if (level >= 3) kinds.push('hole', 'pulse');
-  if (level >= 4) kinds.push('laser', 'hole');
+  if (level >= 4) kinds.push('laser', 'hole', 'white');
   let placed = 0;
   for (let tries = 0; placed < count && tries < 500; tries++) {
     const kind = pick(rng, kinds), c = Math.floor(rng() * COLS), r = Math.floor(rng() * ROWS);
@@ -249,10 +280,9 @@ function addDecoys(g, count, laneX, level, rng, serp) {
       if (!cells.length) continue;
       for (const cc of cells) { g.cells[ix(cc, r)] = kind === 'block' ? K_BLOCK : K_FOG; g.occ[ix(cc, r)] = 1; }
       placed++;
-    } else if (kind === 'hole') {
-      if (!free(c, r) || !clearOf(c, r, 125)) continue;
-      // дыра не должна стоять вплотную к заслону из дыр: между ними хотя бы клетка
-      g.cells[ix(c, r)] = K_HOLE; g.occ[ix(c, r)] = 1; placed++;
+    } else if (kind === 'hole' || kind === 'white') {
+      if (!free(c, r) || !clearOf(c, r, 125)) continue;               // и чёрная, и белая дыра действуют на ~100 единиц: в стороне от полосы
+      g.cells[ix(c, r)] = kind === 'hole' ? K_HOLE : K_WHITE; g.occ[ix(c, r)] = 1; placed++;
     } else {                                                     // лазерная перегородка в несколько клеток: постоянная или ритмичная
       const len = 2 + Math.floor(rng() * 2), c2 = c + len;
       let ok = c2 < COLS;
@@ -290,11 +320,29 @@ function measure(def, place, cx, ang, seeds) {
   return sum / seeds.length;
 }
 
+// самые «ленивые» расстановки телепорта: вход у пушки, выход у финиша — несколько вариантов по свободным клеткам
+function shortcuts(g, lane) {
+  const freeIn = (r, c0) => {
+    for (let d = 0; d < COLS; d++) for (const c of d ? [c0 - d, c0 + d] : [c0]) if (c >= 0 && c < COLS && !g.cells[ix(c, r)] && !g.occ[ix(c, r)]) return ix(c, r);
+    return -1;
+  };
+  const out = [], seen = {};
+  const add = (a, b) => {
+    if (a < 0 || b < 0 || seen[a + ',' + b]) return;
+    seen[a + ',' + b] = 1;
+    out.push([{ tool: 'tele', cells: [a, b] }]);
+  };
+  add(freeIn(ROWS - 1, colOf(lane.x(ROWS - 1))), freeIn(0, colOf(lane.x(0))));
+  add(freeIn(ROWS - 1, colOf(lane.cx)), freeIn(0, 4));
+  add(freeIn(ROWS - 2, colOf(lane.x(ROWS - 2))), freeIn(1, colOf(lane.x(1))));
+  return out;
+}
+
 /* ================= Один уровень ================= */
 function tryBuild(level, seed, attempt) {
   const rng = S.makeRng(hash(seed, level * 131 + attempt));
   const N = countFor(level), half = halfFor(level);
-  const pl = plan(level, rng);
+  const pl = plan(level, S.makeRng(hash(seed, level * 131 + 5000 + (attempt >> 3))));   // набор заслонов держится 8 попыток подряд, меняются ряды, полоса и ловушки
   const g = newGrid();
   let lane, serp = null, rows = {};
 
@@ -315,7 +363,13 @@ function tryBuild(level, seed, attempt) {
     for (const k of pl.keys) items.push({ id: k });
     for (const k of pl.taxes) items.push({ id: k });
     if (items.length) {
-      rows = allocate(items, rng);
+      for (let k = 0; k < 40; k++) {                                              // порядок снизу вверх: белые ворота → чёрные → туман (чёрные ворота и туман съедают скорость, их надо брать последними)
+        rows = allocate(items, rng);
+        if (!rows) continue;
+        if ((rows.fog === undefined || rows.hole === undefined || rows.fog < rows.hole) && (rows.fog === undefined || rows.white === undefined || rows.fog < rows.white) &&
+            (rows.hole === undefined || rows.white === undefined || rows.hole < rows.white)) break;
+        rows = null;
+      }
       if (!rows) return null;
     }
     const anchors = anchorsFor(rows, pl.keys, pl.taxes);
@@ -325,17 +379,20 @@ function tryBuild(level, seed, attempt) {
 
   addDecoys(g, decoysFor(level), lane.x, level, rng, serp);
 
-  /* инструменты: ключи от заслонов + случайные, всего три */
+  /* инструменты: ключи от заслонов, телепорт (только по редкому жребию и только если есть место), остальное — обычные, всего три */
   const tools = [];
   for (const p of g.place) tools.push(p.tool);
   if (tools.length > 3) return null;
-  const pool = shuffle(rng, ALL_TOOLS.filter(t => tools.indexOf(t) < 0));
+  const tele = level >= TELE_MIN_LEVEL && tools.length <= 2 && S.makeRng(hash(seed, level * 977 + 13))() < TELE_CHANCE;
+  if (tele) tools.push('tele');
+  const pool = shuffle(rng, FILLERS.filter(t => tools.indexOf(t) < 0));
   while (tools.length < 3) {
     if (pool.length) tools.push(pool.pop());
-    else tools.push(pick(rng, ['defl', 'block', 'accel', 'scat']));
+    else tools.push(pick(rng, FILLERS));
   }
 
   const def = { level, seed, cells: g.cells, beams: g.beams, N, half, need: 1, title: TITLES[pl.keys[0]] || TITLES.warm, keys: pl.keys.slice(), taxes: pl.taxes.slice(), tools: shuffle(rng, tools) };
+  if (g.whiteRow !== undefined) def.whiteA = whiteStrength(laneKE(lane.cx, lane.ang)[g.whiteRow]);
   const ref = { cx: lane.cx, ang: lane.ang, place: g.place };
 
   /* прогон эталона и «голого» выстрела */
@@ -347,6 +404,15 @@ function tryBuild(level, seed, attempt) {
   def.need = need;
   ref.pass = pRef; ref.naive = pNaive;
   def.ref = ref;
+
+  /* телепорт — не лазейка: «поставить в начале и в конце» (и без ключевых инструментов) уровень пройти не должно */
+  if (tele) {
+    def.teleCap = S.teleCapFor(need);
+    for (const cut of shortcuts(g, lane)) {
+      const got = measure(def, cut, lane.cx, lane.ang, [hash(seed, 7004 + attempt)]) * N;
+      if (got >= TELE_SHORTCUT_MAX * need) return { fail: 'shortcut', pRef, got };
+    }
+  }
   return { def };
 }
 
@@ -355,7 +421,7 @@ function fallback(level, seed) {
   const rng = S.makeRng(hash(seed, 99));
   const N = countFor(level), g = newGrid(), lane = { cx: colX(4), ang: 0, x: () => colX(4) };
   addDecoys(g, Math.min(6, decoysFor(level)), lane.x, 1, rng, null);
-  const def = { level, seed, cells: g.cells, beams: g.beams, N, half: halfFor(level), need: 1, title: TITLES.warm, keys: [], taxes: [], tools: shuffle(rng, ALL_TOOLS).slice(0, 3) };
+  const def = { level, seed, cells: g.cells, beams: g.beams, N, half: halfFor(level), need: 1, title: TITLES.warm, keys: [], taxes: [], tools: shuffle(rng, FILLERS) };
   const pRef = measure(def, [], lane.cx, 0, [hash(seed, 5)]);
   def.need = clamp(Math.round(.5 * pRef * N), 5, Math.round(.7 * N));
   def.ref = { cx: lane.cx, ang: 0, place: [], pass: pRef, naive: pRef, fallback: true };
@@ -372,7 +438,7 @@ function makeLevel(level, seed) {
   return f;
 }
 
-const api = { makeLevel, tryBuild, plan, countFor, facFor, halfFor, decoysFor, applyPlace, measure, TITLES, ALL_TOOLS, MIN_REF, MAX_ATTEMPTS };
+const api = { makeLevel, tryBuild, plan, countFor, facFor, halfFor, decoysFor, applyPlace, measure, laneKE, whiteStrength, shortcuts, TITLES, ALL_TOOLS, FILLERS, MIN_REF, MAX_ATTEMPTS, TELE_CHANCE, TELE_MIN_LEVEL };
 root.RunLevels = api;
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
